@@ -61,6 +61,7 @@ class BrowserSearchResult(BrowserMetrics):
     skipped: int = 0
     duplicates: int = 0
     blocked: bool = False
+    card_reviewed: bool = False
     contact_denied: bool = False
     cancelled: bool = False
     permanent_rejection: bool = False
@@ -80,6 +81,7 @@ ProgressCallback = Callable[[str], None]
 LeadAcceptor = Callable[[Lead], bool]
 CardSeen = Callable[[str], bool]
 CardRemember = Callable[[list[str]], None]
+CardReviewed = Callable[[str], None]
 StopCheck = Callable[[], bool]
 
 
@@ -131,6 +133,7 @@ class MapsBrowserAgent:
         pending_urls: Iterable[str] | None = None,
         load_checkpoint: Callable[[str], dict | None] | None = None,
         on_checkpoint: Callable[[str, dict], None] | None = None,
+        on_card_reviewed: CardReviewed | None = None,
     ) -> BrowserSearchResult:
         if source not in {"2gis", "yandex"}:
             raise ValueError("source must be '2gis' or 'yandex'")
@@ -152,6 +155,14 @@ class MapsBrowserAgent:
         report(f"Запуск браузера: {'в окне' if visible else 'в фоне'}. Запросов: {len(queries)}, обработчиков: {workers}")
 
         seen_cards: set[str] = set()
+        reviewed_cards: set[str] = set()
+
+        def reviewed(url: str) -> None:
+            if on_card_reviewed:
+                identity = canonical_card_url(url)
+                if identity not in reviewed_cards:
+                    reviewed_cards.add(identity)
+                    on_card_reviewed(identity)
 
         def unique_candidates(urls, query) -> Iterator[str]:
             for url in urls:
@@ -178,10 +189,10 @@ class MapsBrowserAgent:
         def process(urls) -> None:
             if workers > 1:
                 self._process_parallel_cards(urls, params, source, limit, visible, workers,
-                                             result, report, accept_lead, should_stop, remember_cards)
+                                             result, report, accept_lead, should_stop, remember_cards, reviewed)
             else:
                 self._process_cards_on_page(card_page, context, urls, params, source, limit,
-                                            visible, result, report, accept_lead, should_stop, remember_cards)
+                                            visible, result, report, accept_lead, should_stop, remember_cards, reviewed)
 
         # Parallel workers own their browsers. A blocked or sufficient queue needs no listing window.
         if pending_urls and workers > 1:
@@ -789,6 +800,7 @@ class MapsBrowserAgent:
         limit: int, visible: bool, result: BrowserSearchResult, report: ProgressCallback,
         accept_lead: LeadAcceptor | None, should_stop: StopCheck | None,
         remember_cards: CardRemember | None,
+        on_card_reviewed: CardReviewed | None = None,
     ) -> None:
         cards = iter(card_urls)
         index = 0
@@ -812,6 +824,8 @@ class MapsBrowserAgent:
             result.cancelled = result.cancelled or local.cancelled
             for reason, count in local.rejection_counts.items():
                 result.rejection_counts[reason] = result.rejection_counts.get(reason, 0) + count
+            if on_card_reviewed and local.card_reviewed and not local.blocked and not local.cancelled:
+                on_card_reviewed(card_url)
             if should_stop and should_stop():
                 result.cancelled = True
                 break
@@ -828,6 +842,7 @@ class MapsBrowserAgent:
         visible: bool, workers: int, result: BrowserSearchResult, report: ProgressCallback,
         accept_lead: LeadAcceptor | None, should_stop: StopCheck | None,
         remember_cards: CardRemember | None,
+        on_card_reviewed: CardReviewed | None = None,
     ) -> None:
         """Claim unique cards from one queue; each worker owns one reusable browser."""
         pending: Queue = Queue()
@@ -933,6 +948,8 @@ class MapsBrowserAgent:
                         result.rejection_counts[reason] = result.rejection_counts.get(reason, 0) + count
                     result.blocked = result.blocked or local.blocked
                     try:
+                        if url is not None and on_card_reviewed and local.card_reviewed and not local.blocked and not local.cancelled:
+                            on_card_reviewed(url)
                         if url is not None and not (should_stop and should_stop()) and len(result.leads) < limit:
                             self._accept_candidate(lead, result, accept_lead)
                             if remember_cards and not (should_stop and should_stop()) and ((lead is not None and lead.website_status != "WEBSITE_UNKNOWN") or local.permanent_rejection):
@@ -984,6 +1001,7 @@ class MapsBrowserAgent:
         except Exception as exc:
             local.count('errors')
             local.count('parse_errors')
+            local.card_reviewed = False
             local.permanent_rejection = False
             local.skipped = 1
             local.messages.append(f'Card parse error: {card_url}: {exc}')
@@ -1023,6 +1041,9 @@ class MapsBrowserAgent:
         category = self._category(card)
         description = self._description(soup)
         coordinates = company_point(soup, card, page.url, name)
+        # A readable organization card is reviewed even if its point is
+        # missing or it's ineligible. Review events don't persist exclusions.
+        result.card_reviewed = True
         detected_city = None
         if isinstance(entity.get("address"), dict):
             detected_city = entity["address"].get("addressLocality")

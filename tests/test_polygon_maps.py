@@ -2,7 +2,7 @@
 import json
 import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
@@ -113,6 +113,68 @@ class CompanyGeoTests(unittest.TestCase):
         self.assertIsNone(agent._lead_from_card(page, params, "2gis", None, result, Mock()))
         self.assertEqual(result.rejection_counts, {"coordinates_missing": 1})
         self.assertFalse(result.permanent_rejection)
+
+    def test_review_event_counts_readable_cards_only_and_keeps_unknown_transient(self):
+        from test_browser_diagnostics import fake_browsers, result_state
+
+        params = SearchParams(niche="автосервис", search_area=AREA)
+        base = ORG_URLS["2gis"]
+        urls = [base + str(i) for i in range(1, 6)]
+        htmls = {
+            urls[0]: card("", exact_micro(38.96, 45.14)),
+            urls[1]: card("", exact_micro(39.05, 45.15)),
+            urls[2]: card("", '<div itemprop="address">Координаты неизвестны</div>'),
+            urls[3]: "<main>Карточка повреждена</main>",
+        }
+
+        def open_page(page, url, local, stop=None):
+            page.url = url
+            def read_html():
+                if url == urls[4]:
+                    raise RuntimeError("fixture parse failure")
+                return htmls.get(url, "")
+            page.content.side_effect = read_html
+            return True
+
+        for workers in (1, 2):
+            with self.subTest(workers=workers):
+                agent = MapsBrowserAgent(AppConfig(browser={"card_pause_ms": 0}))
+                reviewed, remembered, accepted = [], [], []
+                def accept(lead):
+                    accepted.append(lead)
+                    self.assertIn("https://2gis.ru/firm/1", reviewed)
+                    return True
+                state = result_state(end=True, cards=[{"href": u} for u in [*urls, urls[2] + "?from=alias"]])
+                with fake_browsers(agent), patch.object(agent, "_open", side_effect=open_page), \
+                     patch.object(agent, "_result_state", return_value=state), patch.object(agent, "_is_blocked", return_value=False):
+                    result = agent.search(params, "2gis", limit=5, visible=False, workers=workers,
+                                          remember_cards=remembered.extend, on_card_reviewed=reviewed.append,
+                                          accept_lead=accept)
+                self.assertCountEqual(reviewed, [f"https://2gis.ru/firm/{i}" for i in (1, 2, 3)])
+                self.assertCountEqual(remembered, urls[:2])
+                self.assertEqual(len(accepted), 1)
+                self.assertEqual(result.stats["parse_errors"], 1)
+
+    def test_denied_card_is_not_reviewed(self):
+        from test_browser_diagnostics import fake_browsers, result_state
+
+        params = SearchParams(niche="автосервис", search_area=AREA)
+        url = ORG_URLS["2gis"] + "134"
+        for workers in (1, 2):
+            agent = MapsBrowserAgent(AppConfig())
+            reviewed = []
+            def open_page(page, address, local, stop=None):
+                page.url = address
+                if address == url:
+                    local.mark_blocked("card", 429)
+                    return False
+                return True
+            with fake_browsers(agent), patch.object(agent, "_open", side_effect=open_page), \
+                 patch.object(agent, "_result_state", return_value=result_state(end=True, cards=[{"href": url}])), \
+                 patch.object(agent, "_is_blocked", return_value=False):
+                result = agent.search(params, "2gis", visible=False, workers=workers, on_card_reviewed=reviewed.append)
+            self.assertTrue(result.blocked)
+            self.assertEqual(reviewed, [])
 
 
 class AreaFixtureAgent(MapsBrowserAgent):

@@ -313,24 +313,25 @@ def start_search(payload: dict[str, object]) -> str:
                         store.save_browser_run(job_id, source, merged)
                         metrics_saved_at = time.perf_counter()
 
-                def record_reviewed(urls) -> None:
-                    keys = [store._card_url(url) for url in urls if url]
-                    reviewed_urls.update(keys)
-                    discovered_urls.update(keys)
+                def record_reviewed(url: str) -> None:
+                    """An actually parsed card is not necessarily a permanently reviewed one."""
+                    key = store._card_url(url)
+                    if not key:
+                        return
                     with JOBS_LOCK:
+                        reviewed_urls.add(key)
+                        discovered_urls.add(key)
                         JOBS[job_id].update(
                             run_reviewed=len(reviewed_urls), scanned=len(reviewed_urls),
                             run_discovered=len(discovered_urls),
                         )
 
                 def remember(urls) -> None:
-                    urls = list(urls)
-                    record_reviewed(urls)
                     store.record_browser_reviews([url for url in urls if store._card_url(url) not in deferred_urls], scope_key)
 
                 def discovered(url: str, query: str) -> None:
-                    discovered_urls.add(store._card_url(url))
                     with JOBS_LOCK:
+                        discovered_urls.add(store._card_url(url))
                         JOBS[job_id]["run_discovered"] = len(discovered_urls)
                     store.enqueue_browser_cards([url], scope_key, source, query)
                     store.mark_browser_attempt(url, scope_key)
@@ -360,9 +361,6 @@ def start_search(payload: dict[str, object]) -> str:
 
                 def accept(lead) -> bool:
                     nonlocal rejected_duplicates, rejected_no_site, accepted_no_site, inserted_total
-                    # A parsed card counts even if it is out of area or rejected.
-                    if lead.source_url:
-                        record_reviewed([lead.source_url])
                     if should_stop() or inserted_total >= batch_target:
                         return False
                     if reason := _area_rejection(search_params, lead.coordinates):
@@ -478,6 +476,7 @@ def start_search(payload: dict[str, object]) -> str:
                         should_stop=should_stop,
                         on_metrics=metrics,
                         on_discovered=discovered,
+                        on_card_reviewed=record_reviewed,
                         on_query_complete=query_complete,
                         pending_urls=store.pending_browser_cards(scope_key, source),
                         load_checkpoint=lambda query: store.browser_checkpoint(scope_key, source, query),

@@ -116,15 +116,25 @@ class CollectorTests(unittest.TestCase):
                               (4, {"lon": 39.1, "lat": 45.2})):
                 lead = fixture(i, category="Изготовление окон", coordinates=json.dumps(coords), location_match=True)
                 kwargs["on_discovered"](lead.source_url, params.niche)
+                kwargs["on_card_reviewed"](lead.source_url)
                 if kwargs["accept_lead"](lead):
                     r.leads.append(lead)
+            # Successfully parsed, but unknown/conflicting coords can stop the
+            # provider before accept_lead; still count it without retiring it.
+            unknown = "https://2gis.ru/firm/5"
+            kwargs["on_discovered"](unknown, params.niche)
+            kwargs["on_card_reviewed"](unknown)
+            kwargs["on_card_reviewed"]("https://2gis.ru/krasnodar/firm/5/tab/reviews?again=1")
+            # A timeout or challenge produces no semantic review.
+            kwargs["on_discovered"]("https://2gis.ru/firm/6", params.niche)
             kwargs["remember_cards"](["https://2gis.ru/firm/1?again=1"])
+            r.rejection_counts["coordinates_missing"] = 1
             return r
         job, rows, waits = self._run(search, {"geo_mode": "area", "search_area": POLYGON, "smart_categories": ["Окна и монтаж"]})
         self.assertEqual(job["mode"], "smart")
         self.assertEqual(job["status"], "done", job)
-        self.assertEqual((job["run_discovered"], job["run_reviewed"], job["run_eligible"], waits), (4, 4, 2, 0))
-        self.assertEqual(job["rejection_counts"], {"outside_area": 1, "coordinates_missing": 1})
+        self.assertEqual((job["run_discovered"], job["run_reviewed"], job["run_eligible"], waits), (6, 5, 2, 0))
+        self.assertEqual(job["rejection_counts"], {"outside_area": 1, "coordinates_missing": 2})
         self.assertEqual({row["name"] for row in rows}, {"Мастер 3", "Мастер 4"})
         self.assertTrue(all(row["smart_reason"] and row["smart_next_action"] for row in rows))
 
@@ -134,6 +144,7 @@ class CollectorTests(unittest.TestCase):
             calls.append((params.niche, kwargs["limit"]))
             lead = fixture(len(calls), category="Клининг", website=f"https://cleaning{len(calls)}.example",
                            website_status="WEBSITE_VERIFIED", https_enabled=True)
+            kwargs["on_card_reviewed"](lead.source_url)
             self.assertFalse(kwargs["accept_lead"](lead))
             return BrowserSearchResult()
         job, rows, waits = self._run(search, {"smart_categories": ["Клининг"]})
