@@ -1,0 +1,97 @@
+database_path: leads.db
+country: Россия
+default_city: Москва
+headless: false
+request_timeout_ms: 15000
+max_search_pages: 2
+max_results: 10
+search_urls:
+  - "https://www.bing.com/search?cc=ru&setlang=ru-RU&q={query}&first={offset}"
+  - "https://duckduckgo.com/html/?q={query}"
+b2b_keywords:
+  - услуги
+  - для бизнеса
+  - b2b
+  - поставка
+  - подрядчик
+  - строительство
+  - проектирование
+  - монтаж
+  - оптов
+locations:
+  Россия:
+    Москва:
+      aliases: [Москва, г. Москва]
+      map_context: moscow
+      yandex_path: /maps/213/moscow
+website:
+  max_pages: 4
+  timeout_ms: 15000
+  recheck_after_hours: 168
+  desktop_viewport:
+    width: 1920
+    height: 1080
+  mobile_viewport:
+    width: 390
+    height: 844
+website_scoring:
+  https: 15
+  mobile_friendly: 20
+  responsive: 15
+  viewport: 10
+  modern_html: 10
+  performance: 10
+  no_js_errors: 5
+  no_broken_links: 5
+  multipage: 5
+  modern_technology: 5
+lead_scoring:
+  high: 70
+  medium: 40
+browser:
+  engine: yandex
+  yandex_executable_path: "C:\\Program Files\\Yandex\\YandexBrowser\\Application\\browser.exe"
+  navigation_retries: 2
+  navigation_failure_limit: 2
+  card_ready_timeout_ms: 5000
+  card_pause_ms: 150
+  # Independent DOM loading budgets; an incomplete query is not acknowledged.
+  2gis:
+    growth_wait_ms: 2500
+    stalled_rounds: 3
+    max_scrolls: 400
+  yandex:
+    growth_wait_ms: 2000
+    stalled_rounds: 4
+    max_scrolls: 400
+  result_scroll_rounds: 60
+  parallel_workers: 1
+  normal_cards_only: true
+  # A locality is always searched inside a known regional map. Unknown localities
+  # use this context too, and only exact address matches are accepted.
+  default_2gis_context: moscow
+  default_yandex_path: /maps/213/moscow
+  discovery_batch_size: 80
+  max_no_site_share_percent: 35
+  min_no_site_score: 70
+  discovery_queries:
+    - салон красоты
+    - ремонт квартир
+    - автосервис
+    - окна
+    - кондиционеры
+    - стоматология
+    - грузоперевозки
+    - натяжные потолки
+    - мебель на заказ
+    - парикмахерская
+    - шиномонтаж
+    - ателье
+    - ремонт обуви
+    - ремонт бытовой техники
+    - клининг
+    - цветочный магазин
+    - груминг
+    - фотостудия
+    - электромонтаж
+    - сантехнические услуги

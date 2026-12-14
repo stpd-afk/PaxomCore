@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PaxomCore</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="/static/paxomcore-mark.svg">
+  <script src="/static/lucide.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Разделы">
+    <div class="wordmark"><img src="/static/paxomcore-mark.svg" alt=""><span>PaxomCore</span></div>
+    <button class="nav-button active" data-view="candidates" title="Подбор" aria-label="Подбор" aria-current="page"><i data-lucide="search"></i><span>Подбор</span></button>
+    <button class="nav-button" data-view="relevant" title="К связи" aria-label="К связи"><i data-lucide="phone"></i><span>К связи</span></button>
+    <button class="nav-button" data-view="demos" title="Демо" aria-label="Демо"><i data-lucide="panels-top-left"></i><span>Демо-сайты</span></button>
+    <div class="rail-spacer"></div>
+    <button hidden class="nav-button" type="button" id="desktop-update">Проверить обновления</button>
+    <span id="desktop-update-status" role="status"></span>
+    <a class="nav-button" href="/api/export" title="Скачать CSV всех лидов" aria-label="Скачать CSV всех лидов"><i data-lucide="download"></i><span>Экспорт CSV</span></a>
+    <button class="nav-button" id="open-settings" title="Настройки публикации" aria-label="Настройки публикации"><i data-lucide="settings-2"></i><span>Настройки</span></button>
+  </nav>
+  <aside class="search-panel" id="search-side" aria-labelledby="search-title">
+    <header class="section-heading"><h2 id="search-title"><i data-lucide="sliders-horizontal"></i>Новый подбор</h2><button class="icon-button mobile-only" id="close-search" title="Закрыть параметры" aria-label="Закрыть параметры"><i data-lucide="x"></i></button></header>
+    <form id="search-form">
+      <div class="search-bank">
+      <label class="field">Источник<select id="source"><option value="2gis">2ГИС</option><option value="yandex">Яндекс Карты</option></select></label>
+      <div class="segmented" role="group" aria-label="География"><label><input type="radio" name="geo" value="city" checked> Населённые пункты</label><label><input type="radio" name="geo" value="area"> Область</label></div>
+      <div id="city-controls"><label class="field" for="city-input">Города и посёлки</label><div class="chip-input"><div id="city-chips"></div><input id="city-input" list="city-presets" placeholder="Город или посёлок"><button class="icon-button" type="button" id="add-city" title="Добавить город" aria-label="Добавить город"><i data-lucide="plus"></i></button></div><datalist id="city-presets"></datalist></div>
+      <div id="area-controls" hidden><div class="map-wrap"><div id="search-map"></div></div><p class="muted" id="area-status">Область не выбрана</p></div>
+      </div>
+      <div class="search-bank">
+      <label class="toggle"><input type="checkbox" id="discovery"> Разные категории услуг</label>
+      <div id="category-controls"><label class="field" for="category-input">Категории</label><div class="chip-input"><div id="category-chips"></div><input id="category-input" list="category-presets" placeholder="Категория"><button class="icon-button" type="button" id="add-category" title="Добавить категорию" aria-label="Добавить категорию"><i data-lucide="plus"></i></button></div><datalist id="category-presets"></datalist></div>
+      </div>
+      <div class="search-bank launch-bank">
+      <div class="filter-row"><label class="field">Новых компаний<input id="limit" name="limit" type="number" min="1" max="500" value="20" required></label><label class="field">Окон браузера<select id="workers"><option value="1">1 · стабильно</option><option value="2">2 · параллельно</option></select></label></div>
+      <label class="toggle"><input type="checkbox" id="normal-cards" checked> Пропускать рекламные карточки</label>
+      <label class="toggle"><input type="checkbox" id="visible" checked> Показывать окно браузера</label>
+      </div>
+      <button type="button" id="search-filters" class="button secondary"><i data-lucide="sliders-horizontal"></i>Фильтры отбора<span class="filter-count"></span></button>
+      <p id="filter-summary" class="muted"></p>
+      <div class="search-actions"><button class="button primary" type="submit" id="start-search"><i data-lucide="play"></i>Начать подбор</button><button class="icon-button danger" type="button" id="stop-search" disabled title="Остановить подбор" aria-label="Остановить подбор"><i data-lucide="square"></i></button></div>
+    </form>
+  </aside>
+  <main class="workspace">
+    <header class="topbar">
+      <h1 id="page-heading">Подбор компаний</h1>
+      <div class="top-actions">
+        <button class="button primary" id="toggle-search" aria-controls="search-side" aria-expanded="false"><i data-lucide="plus"></i>Новый подбор</button>
+        <button class="button secondary danger" id="quick-stop" hidden><i data-lucide="square"></i>Стоп</button>
+      </div>
+    </header>
+    <section class="overview sheet" aria-label="Обзор базы без учёта фильтров">
+      <div id="stats"></div>
+      <figure id="galaxy" aria-label="Карта отбора">
+        <canvas id="galaxy-canvas" aria-hidden="true"></canvas>
+        <p id="galaxy-empty" hidden>После первого подбора здесь появится карта компаний.</p>
+        <figcaption id="galaxy-caption"></figcaption>
+        <button class="icon-button" id="galaxy-pause" hidden aria-label="Приостановить вращение"><i data-lucide="pause"></i></button>
+      </figure>
+    </section>
+    <section id="job-panel" class="job-panel" hidden><div class="section-heading"><strong id="job-title">Подбор</strong><span id="job-time" class="muted"></span></div><p id="job-status" class="status" aria-live="polite"></p><div id="job-progress" class="stats"></div><details><summary>Диагностика по источникам</summary><div id="metrics" class="metrics"></div></details></section>
+    <section class="sheet" id="leads-section">
+      <div class="section-heading panel-heading">
+        <h2 id="view-title">Компании <span class="counter" id="view-count"></span></h2>
+        <div class="top-actions">
+          <button class="button secondary" id="reset-all" hidden>Сбросить</button>
+          <button class="button secondary" id="open-filters"><i data-lucide="list-filter"></i>Фильтры<span class="filter-count"></span></button>
+          <button class="icon-button" id="refresh" title="Обновить выдачу" aria-label="Обновить выдачу"><i data-lucide="refresh-cw"></i></button>
+        </div>
+      </div>
+      <div class="toolbar"><label class="saved-search"><i data-lucide="search"></i><input id="saved-query" type="search" placeholder="Название, адрес или контакт" aria-label="Поиск по сохранённым лидам"></label><select id="saved-city" aria-label="Город сохранённых лидов"><option value="">Все города</option></select><select id="saved-channel" aria-label="Канал связи"><option value="">Любой контакт</option><option value="phone">Телефон</option><option value="email">Email</option><option>Telegram</option><option>WhatsApp</option><option>Viber</option><option>Max</option><option>VK</option></select><select id="sort" aria-label="Сортировка"><option value="score">По приоритету</option><option value="newest">Сначала новые</option><option value="name">По названию</option></select></div>
+      <div class="selection-bar" hidden>
+        <span id="selection-count">Выбрано: 0</span>
+        <button class="button secondary" id="unselect">Снять выбор</button>
+        <button class="button secondary danger" id="delete-selected" disabled><i data-lucide="trash-2"></i>Удалить выбранные</button>
+      </div>
+      <div class="status error" id="page-error" role="alert" hidden></div>
+      <div role="table" aria-label="Список компаний">
+        <div class="list-head" role="row">
+          <div role="columnheader"><input type="checkbox" id="select-page" disabled aria-label="Выбрать всю страницу" title="Выбрать всю страницу"></div>
+          <span role="columnheader">Компания</span>
+          <span class="action-col" role="columnheader">Следующий шаг</span>
+          <span role="columnheader">Приоритет</span>
+          <span role="columnheader">Сайт</span>
+          <span class="channels-col" role="columnheader">Контакты</span>
+          <span class="row-actions" role="columnheader">Действия</span>
+        </div>
+        <div id="lead-grid" role="rowgroup" aria-live="polite"></div>
+      </div>
+      <div class="pagination"><button class="button danger" id="clear-view" disabled>Очистить вкладку</button><button class="icon-button" id="previous-page" title="Предыдущая страница" aria-label="Предыдущая страница"><i data-lucide="chevron-left"></i></button><span id="page-label"></span><button class="icon-button" id="next-page" title="Следующая страница" aria-label="Следующая страница"><i data-lucide="chevron-right"></i></button><select id="page-size" aria-label="Компаний на странице"><option value="40">40 на странице</option><option value="80">80 на странице</option><option value="100">100 на странице</option></select></div>
+    </section>
+    <section id="demos-section" hidden><div class="section-heading"><h2>Черновики</h2><button class="icon-button" id="refresh-demos" title="Обновить демо" aria-label="Обновить демо"><i data-lucide="refresh-cw"></i></button></div><div class="lead-grid" id="demo-grid"></div></section>
+  </main>
+</div>
+<aside class="drawer" id="company-drawer" role="dialog" aria-labelledby="company-title" aria-hidden="true" inert><header class="section-heading"><button class="icon-button" id="move-drawer" title="Переместить окно (стрелки)" aria-label="Переместить окно стрелками"><i data-lucide="grip"></i></button><span>Карточка компании</span><button class="icon-button" id="close-drawer" title="Закрыть компанию" aria-label="Закрыть компанию"><i data-lucide="x"></i></button></header><div id="company-details"></div></aside>
+<dialog id="filter-dialog" aria-labelledby="filter-title">
+  <form class="filters">
+    <header class="section-heading">
+      <h2 id="filter-title">Фильтры отбора</h2>
+      <button class="icon-button" type="button" id="close-filters" aria-label="Закрыть без применения"><i data-lucide="x"></i></button>
+    </header>
+    <div class="filter-body">
+      <p class="muted">Условия действуют на список компаний и на следующий подбор.</p>
+      <div class="presets" role="group" aria-label="Готовые фильтры">
+        <button type="button" data-preset="local">Проверенные без сайта в карточке</button>
+        <button type="button" data-preset="repair">Сайт с проблемами и контакт</button>
+        <button type="button" data-preset="priority">Высокий приоритет без сетей</button>
+        <button type="button" data-preset="check">Сайт на проверку</button>
+      </div>
+      <label class="field">Сайт в источнике<select id="site-status">
+        <option value="">Любой статус</option>
+        <option value="verified">Сайт подтверждён</option>
+        <option value="absent">Сайт не указан в карточке</option>
+        <option value="unknown">Нужна проверка</option>
+      </select></label>
+      <p class="muted" id="unknown-hint" hidden>До проверки сайта приоритет не выше 59 баллов.</p>
+      <label class="toggle"><input type="checkbox" id="verified"> Только проверенные компании</label>
+      <p class="muted hint">Подтверждён город и найден контакт. Наличие сайта не обязательно.</p>
+      <label class="toggle"><input type="checkbox" id="has-contact"> Есть контакт для связи</label>
+      <label class="toggle"><input type="checkbox" id="exclude-chains"> Исключить сети</label>
+      <label class="field">Приоритет<select id="priority"><option value="">Любой</option><option value="HIGH">Высокий</option><option value="MEDIUM">Средний</option><option value="LOW">Низкий</option></select></label>
+      <div class="filter-row"><label class="field">Оценка лида от<input id="lead-min" type="number" min="0" max="100" placeholder="0"></label><label class="field">до<input id="lead-max" type="number" min="0" max="100" placeholder="100"></label></div>
+      <fieldset id="site-checks">
+        <legend>Оценка сайта</legend>
+        <label class="toggle"><input id="issues-only" type="checkbox"> Обнаружены проблемы</label>
+        <div class="filter-row"><label class="field">Балл сайта от<input id="website-min" type="number" min="0" max="100" placeholder="0"></label><label class="field">до<input id="website-max" type="number" min="0" max="100" placeholder="100"></label></div>
+        <div class="filter-row">
+          <label class="toggle"><input id="one-page" type="checkbox"> Одна страница</label>
+          <label class="toggle"><input id="stale" type="checkbox"> Слабый сайт</label>
+          <label class="toggle"><input id="no-mobile" type="checkbox"> Нет мобильной версии</label>
+          <label class="toggle"><input id="no-https" type="checkbox"> Нет HTTPS</label>
+        </div>
+      </fieldset>
+    </div>
+    <footer class="section-heading">
+      <button type="reset" class="button secondary">Сбросить</button>
+      <button type="submit" class="button primary" id="apply-filters">Применить</button>
+    </footer>
+  </form>
+</dialog>
+<dialog class="demo-dialog" id="demo-dialog" aria-labelledby="demo-title"><div class="demo-shell"><header class="demo-head section-heading"><div><h2 id="demo-title">Подготовка демо</h2><span class="muted" id="draft-state"></span></div><button class="icon-button" id="close-demo" title="Закрыть демо" aria-label="Закрыть демо"><i data-lucide="x"></i></button></header><nav class="demo-steps" aria-label="Этапы демо"><button data-step="prepare">1. Материалы</button><button data-step="import">2. AI-чат</button><button data-step="edit">3. Редактор</button><button data-step="publish">4. Публикация</button></nav><div class="demo-body"><div class="demo-editor">
+  <section data-step-panel="prepare"><label class="field">Оформление<select id="demo-style"><option value="business">Малый бизнес</option><option value="beauty">Бьюти и локальные услуги</option><option value="construction">Ремонт и строительство</option></select></label><label class="field">Уточнения для подготовки<textarea id="demo-notes" rows="6" placeholder="Проверенные услуги, пожелания, материалы"></textarea></label><label class="field">Фото или логотип<input id="demo-upload" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="demo-assets" class="asset-list"></div><label class="field">Фото первого экрана<select id="hero-image"><option value="">Без фото</option></select></label><label class="field">Логотип<select id="logo-image"><option value="">Без логотипа</option></select></label><button class="button primary" id="save-materials"><i data-lucide="save"></i>Сохранить материалы</button></section>
+  <section data-step-panel="import" hidden><div class="section-heading"><h3>Промпт</h3><button class="icon-button" id="copy-prompt" title="Скопировать промпт" aria-label="Скопировать промпт"><i data-lucide="copy"></i></button></div><textarea id="demo-prompt" rows="6" readonly aria-label="Промпт для внешнего AI-чата"></textarea><div class="external-chats"><a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT <i data-lucide="external-link"></i></a><a href="https://claude.ai/" target="_blank" rel="noopener noreferrer">Claude <i data-lucide="external-link"></i></a></div><label class="field">JSON из чата<textarea id="demo-import" rows="10" placeholder="Вставьте JSON ответа"></textarea></label><button class="button primary" id="import-json"><i data-lucide="file-json"></i>Проверить и применить</button></section>
+  <section data-step-panel="edit" hidden><label class="field">Заголовок<input id="hero-title" maxlength="240"></label><label class="field">Подзаголовок<textarea id="hero-subtitle" rows="3"></textarea></label><label class="field">О компании<textarea id="company-description" rows="4"></textarea></label><label class="field">Услуги · JSON<textarea id="demo-services" rows="7" spellcheck="false"></textarea></label><label class="field">Акцент<input id="demo-accent" type="color"></label><details><summary>Контакты · ручное изменение</summary><div id="manual-contacts"></div></details><details><summary>Полный документ</summary><textarea id="demo-document" rows="16" spellcheck="false" aria-label="Структурированный документ демо"></textarea><button class="button secondary" id="apply-document">Применить документ</button></details><button class="button primary" id="save-demo"><i data-lucide="save"></i>Сохранить изменения</button></section>
+  <section data-step-panel="publish" hidden><h3>GitHub Pages</h3><p id="publication-status" class="status"></p><p id="publication-error" class="error"></p><div id="public-link" hidden><a id="public-url" target="_blank" rel="noopener noreferrer"></a><button class="icon-button" id="copy-public" title="Скопировать публичную ссылку" aria-label="Скопировать публичную ссылку"><i data-lucide="copy"></i></button></div><div class="publication-actions"><button class="button primary" id="publish-demo"><i data-lucide="upload"></i>Опубликовать</button><button class="button secondary danger" id="unpublish-demo"><i data-lucide="cloud-off"></i>Снять с публикации</button><button class="button secondary" id="demo-settings"><i data-lucide="settings-2"></i>Подключение GitHub</button></div><p class="muted">Публичный статический образец. Снятие вручную; история Git и чужие копии остаются.</p></section>
+  <div id="demo-errors" class="error" role="alert"></div>
+  </div><div class="demo-preview"><div class="preview-toolbar"><div class="segmented"><button id="preview-desktop" class="active" title="Компьютер" aria-label="Компьютер"><i data-lucide="monitor"></i></button><button id="preview-mobile" title="Телефон" aria-label="Телефон"><i data-lucide="smartphone"></i></button></div><a id="download-demo" class="icon-button" title="Скачать исходники ZIP" aria-label="Скачать исходники ZIP"><i data-lucide="download"></i></a><a id="open-preview" class="icon-button" target="_blank" rel="noopener" title="Открыть предпросмотр" aria-label="Открыть предпросмотр"><i data-lucide="external-link"></i></a></div><div class="preview-frame" id="preview-frame"><iframe id="demo-iframe" title="Предпросмотр демо" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe></div></div></div></div></dialog>
+<dialog class="settings-dialog" id="settings-dialog" aria-labelledby="publishing-title"><header class="section-heading"><h2 id="publishing-title">Публикация демо</h2><button class="icon-button" id="close-settings" title="Закрыть настройки" aria-label="Закрыть настройки"><i data-lucide="x"></i></button></header><div class="publication-config"><form id="publishing-form"><label class="field">Владелец GitHub<input id="github-owner" required autocomplete="off"></label><label class="field">Отдельный public-репозиторий<input id="github-repo" required autocomplete="off"></label><label class="field">Существующая ветка<input id="github-branch" required value="main"></label><label class="toggle"><input id="github-dedicated" type="checkbox" required> Только статические демо</label><label class="toggle"><input id="github-enable" type="checkbox"> Разрешить настройку Pages при публикации</label><button class="button primary" type="submit"><i data-lucide="check"></i>Проверить и сохранить</button></form><p class="status" id="settings-status" aria-live="polite"></p><p class="muted">Локальная авторизация: установите <a href="https://cli.github.com/" target="_blank" rel="noopener">GitHub CLI</a> и выполните <code>gh auth login --hostname github.com</code>. Токен в интерфейс вводить не нужно. Репозиторий должен быть публичным и иметь начальный коммит.</p></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+</body></html>
+

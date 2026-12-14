@@ -1,0 +1,7 @@
+beautifulsoup4>=4.12.3
+playwright>=1.44.0
+pydantic>=2.7.4
+python-dotenv>=1.0.1
+PyYAML>=6.0.1
+shapely>=2.0,<3
+Pillow>=11,<13
