@@ -1,6 +1,7 @@
 """Run the existing-install upgrade with real built payload, isolated targets and synthetic data.
 
-The compiled test setup differs only in its install root, shortcut paths, registry sink and mutexes.
+The compiled test setup differs only in its install root, shortcut paths, registry sink, mutexes
+and process scope. Only a running application in the test installation blocks this test.
 No production entry point accepts an alternate root or registry path.
 """
 from pathlib import Path
@@ -30,6 +31,10 @@ def main():
     end = src.index("    async void Go", begin)
     src = src[:begin] + '        File.WriteAllText(Path.Combine(root,"registered"),Application.ProductVersion);\n    }\n' + src[end:]
     src = src.replace("Local\\PaxomCore.", "Local\\PaxomCore.Tests.")
+    # Don't let an unrelated real desktop session invalidate an isolated test.
+    src = src.replace('Process.GetProcessesByName("PaxomCore").Length>0',
+                      'System.Linq.Enumerable.Any(Process.GetProcessesByName("PaxomCore"), '
+                      'p=>String.Equals(p.MainModule.FileName,executable,StringComparison.OrdinalIgnoreCase))')
     if "Environment.GetFolderPath" in src or "Registry.CurrentUser.CreateSubKey" in src:
         raise RuntimeError("Unisolated install target")
     with tempfile.TemporaryDirectory(prefix="upgrade-", dir=root / "diagnostics") as tmp:
@@ -66,9 +71,14 @@ def main():
         before = {path: path.read_bytes() for path in data.rglob("*") if path.is_file()}
         (sysroot / "Setup.exe").write_bytes(b"old")
         stub = sandbox / "Old.cs"
-        stub.write_text('using System.Reflection;\n[assembly:AssemblyFileVersion("0.0.0.0")]\nclass Old { static void Main() {} }')
+        stub.write_text('using System.Reflection;\n[assembly:AssemblyFileVersion("0.0.0.0")]\nclass Old { static void Main() { System.Threading.Thread.Sleep(3500); } }')
         subprocess.run([str(csc), "/nologo", "/platform:x64", "/target:winexe",
                         f"/out:{sysroot / 'App/PaxomCore.exe'}", str(stub)], check=True, cwd=sandbox)
+        with subprocess.Popen([str(sysroot / "App/PaxomCore.exe")], cwd=sandbox,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as running:
+            expect(3)
+            running.wait(timeout=10)
+        print("PASS busy fixture refused", flush=True)
         expect(0)
         assert (sysroot / "registered").is_file()
         assert hashlib.file_digest((sysroot / "Setup.exe").open("rb"), "sha256").digest() == hashlib.file_digest(exe.open("rb"), "sha256").digest()
