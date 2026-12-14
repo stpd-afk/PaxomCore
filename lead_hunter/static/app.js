@@ -97,6 +97,7 @@ function updateFilterForm() {
   const unknown = $('#site-status').value === 'unknown';
   const noSite = unknown || $('#site-status').value === 'absent';
   $('#unknown-hint').hidden = !unknown;
+  $('#site-checks-note').hidden = !noSite;
   $('#priority option[value="HIGH"]').disabled = unknown;
   if (unknown && $('#priority').value === 'HIGH') $('#priority').value = '';
   $('#lead-min').max = unknown ? '59' : '100';
@@ -136,7 +137,10 @@ function saveFilters() {
     if (node.tagName === 'SELECT') return [...node.options].find(option=>option.value === value)?.textContent;
     return (node.id.startsWith('lead') ? 'Лид' : 'Сайт') + (node.id.endsWith('min') ? ' от ' : ' до ') + value;
   }).join(' · ');
+
   $('#filter-summary').textContent = summary || 'Без ограничений по сайту, контактам и приоритету';
+  $('#filter-applied').textContent = summary ? 'Применено: ' + summary : '';
+  $('#filter-applied').hidden = !summary;
   $$('.filter-count').forEach(node => { node.textContent = active.length || ''; node.parentElement.title = summary; });
   $('#reset-all').hidden = !(active.length || hasQuery());
   remember('paxom-filters-v2',{...applied,...fieldValues(queryFields)});
@@ -224,77 +228,128 @@ function selectionState() {
 }
 
 // Pre-render the two disjoint cohorts; only project points while visible.
+
+/* The grayscale plate is artwork only. The two data cohorts never overlap. */
 function createGalaxy() {
   const canvas = $('#galaxy-canvas'), pause = $('#galaxy-pause'), caption = $('#galaxy-caption');
+  const artLabel = $('#galaxy-art-label');
   const ctx = canvas.getContext('2d');
-  let outer, core, total = 0, selected = 0, previous = 0, angle = 0, frame = 0;
+  const art = new Image();
+  art.decoding = 'async';
+  let plate = null;
+  art.onload = () => {
+    const texture = document.createElement('canvas');
+    const side = Math.min(1080,art.naturalWidth,art.naturalHeight);
+    texture.width = texture.height = side;
+    const src = texture.getContext('2d');
+    const imageScale = .73*side/art.naturalWidth;
+    const width = art.naturalWidth*imageScale, height = art.naturalHeight*imageScale;
+    const x = side*.5-width*.32, y = side*.5-height*.43;
+    src.filter = 'grayscale(1) contrast(1.52) brightness(.94)';
+    // M74's luminous nucleus is displaced from the photo midpoint; rotate about it.
+    src.drawImage(art,x,y,width,height);
+    src.filter = 'none';
+    src.globalCompositeOperation = 'destination-in';
+    // The Hubble mosaic extends beyond the printed crop. Feather all four edges
+    // before projecting the image so the crop never becomes a spinning rectangle.
+    for (const edge of [src.createLinearGradient(x,0,x+width,0),src.createLinearGradient(0,y,0,y+height)]) {
+      edge.addColorStop(0,'#fff0'); edge.addColorStop(.10,'#fff4');
+      edge.addColorStop(.23,'#fff'); edge.addColorStop(.77,'#fff');
+      edge.addColorStop(.90,'#fff4'); edge.addColorStop(1,'#fff0');
+      src.fillStyle = edge; src.fillRect(0,0,side,side);
+    }
+    const mask = src.createRadialGradient(side/2,side/2,side*.34,side/2,side/2,side*.499);
+    mask.addColorStop(0,'#fff'); mask.addColorStop(1,'#ffffff00');
+    src.fillStyle = mask; src.fillRect(0,0,side,side);
+    plate = texture; artLabel.hidden = !total; draw();
+  };
+  art.src = '/static/paxom-galaxy.jpg';
+  let outer = [], core = [], total = 0, selected = 0;
+  let previous = 0, angle = -.24, frame = 0, time = 0, spread = .78, extent = .78;
   let inView = true, paused = stored('paxom-galaxy-paused', false);
-  const maxDots = 3600;
-  function layer(size, central) {
+  const maxDots = 3200;
+  const tau = 2*Math.PI;
+  const still = () => paused || systemMotion.matches;
+  const eased = f => 1 - Math.pow(1 - Math.min(1,Math.max(0,f)),3);
+
+  function cohort(size, central, prior) {
     const points = [];
     let seed = central ? 1942 : 713;
-    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    const arms = 4, tau = 2 * Math.PI;
-    // Unit-space coordinates stay deterministic for each cohort.
+    const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     for (let i = 0; i < size; i++) {
-      const t = Math.pow(random(), .74);
-      const spread = random()+random()-1;
-      const a = size < 24 ? i*2.4 + .38 : i%arms * tau/arms + t*4 + spread*(central ? .95 : .6);
-      const radius = central ? 8 + t*129 : 140 + t*305 + spread*27;
-      points.push({
-        x:Math.cos(a)*radius/480, y:Math.sin(a)*radius/480,
-        radius: (central ? 1.58 : 1.20) * (size<40?1.35:1) * (.57+random()*.91)
+      const t = Math.pow(rand(), .81), jitter = rand()+rand()-1;
+      // Analytical spiral for marks; the actual texture is not included in this count.
+      const a = (i%2)*Math.PI + .48 + 5.2*t + jitter*(central ? 1.95 : .64);
+      const radius = central ? .11 + t*.30 : .43 + t*.55 + jitter*.085;
+      points.push({a, radius,
+        r:(central ? 2.45 : 1.72)*(.8+rand()*.46),
+        depth:rand(), born:prior[i]?.born ?? (time + Math.min(250,i-prior.length)*2)
       });
     }
     return points;
   }
-  function drawCohort(points,rotation,rx,ry,color,marked = false) {
-    const cos = Math.cos(rotation), sin = Math.sin(rotation);
-    const scale = Math.min(devicePixelRatio,2);
-    ctx.fillStyle = color;
+  function paintArtwork(rx,ry) {
+    const ready = !!plate;
+    ctx.save();
+    ctx.scale(rx,ry); ctx.rotate(angle);
+    if (ready) {
+      ctx.globalAlpha = Math.min(.83,.50 + Math.log1p(total)*.056);
+      ctx.drawImage(plate,-1.43,-1.43,2.86,2.86);
+    } else {
+      // Honest offline fallback until the bundled artwork has decoded.
+      const glow = ctx.createRadialGradient(0,0,0,0,0,.75);
+      glow.addColorStop(0,'#878787'); glow.addColorStop(.26,'#373737'); glow.addColorStop(1,'#10101000');
+      ctx.fillStyle = glow; ctx.fillRect(-1,-1,2,2);
+    }
+    ctx.restore();
+  }
+  function drawCohort(points,rx,ry,marked) {
+    const dpr = Math.min(devicePixelRatio,1.7);
+    ctx.strokeStyle = 'rgba(8,8,8,.83)';
     for (const point of points) {
-      const x = (point.x*cos - point.y*sin)*rx;
-      const y = (point.x*sin + point.y*cos)*ry;
-      const r = scale*point.radius;
-      ctx.globalAlpha = marked ? .97 : .74;
+      const a = point.a + angle*(marked ? 1.27 : 1) + .018*point.depth;
+      const x = Math.cos(a)*point.radius*rx, y = Math.sin(a)*point.radius*ry;
+      const r = dpr*point.r;
+      const alpha = still() ? 1 : .12 + .88*eased((time-point.born)/700);
+      ctx.globalAlpha = alpha*(marked ? 1 : .83);
+      ctx.fillStyle = marked ? '#fff' : '#bcbcbc';
       ctx.beginPath();
-      if (marked) {
-        const s = r*1.5;
-        ctx.moveTo(x,y-s); ctx.lineTo(x+s,y); ctx.lineTo(x,y+s); ctx.lineTo(x-s,y); ctx.closePath();
-      } else ctx.arc(x,y,r,0,Math.PI*2);
-      ctx.fill();
+      if (marked) { ctx.moveTo(x,y-r); ctx.lineTo(x+r,y); ctx.lineTo(x,y+r); ctx.lineTo(x-r,y); ctx.closePath(); }
+      else ctx.arc(x,y,r,0,tau);
+      if (marked) { ctx.lineWidth = dpr*1.2; ctx.stroke(); ctx.fill(); }
+      else {
+        ctx.lineWidth = dpr*2.15; ctx.stroke();
+        ctx.strokeStyle = '#d3d3d3'; ctx.lineWidth = dpr*.77; ctx.stroke();
+        ctx.strokeStyle = 'rgba(8,8,8,.83)';
+      }
     }
     ctx.globalAlpha = 1;
   }
   function draw() {
-    if (!ctx || !total) return;
+    if (!ctx) return;
     const w = canvas.width, h = canvas.height;
-    const compact = canvas.clientHeight < 660;
-    const rx = Math.min(w*.46,h*(compact ? 1.02 : 1.16)), ry = Math.min(h*(compact ? .23 : .265),w*.25);
     ctx.clearRect(0,0,w,h);
+    if (!total) return;
+    const compact = canvas.clientHeight < 660;
+    const zoom = still() ? extent : spread;
+    const rx = Math.min(w*.49,h*(compact ? .97 : 1.2))*zoom;
+    const ry = Math.min(h*(compact ? .31 : .355),w*.34)*zoom;
     ctx.save();
-    ctx.translate(w*.5,h*(compact ? .295 : .35));
-    ctx.rotate(-.108);
-    ctx.save();
-    ctx.scale(rx,ry);
-    ctx.strokeStyle = 'rgba(235,235,235,.16)';
-    ctx.lineWidth = .0016;
-    for (const r of [.30,.49,.73,.94]) {
-      ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke();
-    }
-    if (selected) {
-      const gradient = ctx.createRadialGradient(0,0,0,0,0,.43);
-      gradient.addColorStop(0,'rgba(238,238,238,.09)'); gradient.addColorStop(1,'rgba(238,238,238,0)');
-      ctx.fillStyle = gradient; ctx.fillRect(-.43,-.43,.86,.86);
-    }
-    ctx.restore();
-    drawCohort(outer,angle,rx,ry,'rgb(165 165 165)');
-    drawCohort(core,angle*1.55,rx,ry,'rgb(250 250 250)',true);
+    ctx.translate(w*.5,h*(compact ? .293 : .357));
+    ctx.rotate(-.18);
+    paintArtwork(rx,ry);
+    drawCohort(outer,rx,ry,false);
+    drawCohort(core,rx,ry,true);
     ctx.restore();
   }
   function tick(now) {
     if (!previous || now - previous >= 1000/24) {
-      if (previous) angle += Math.min(now-previous,100) * .00015;
+      if (previous) {
+        const dt = Math.min(now-previous,100);
+        time += dt;
+        angle = (angle+dt*.000076)%tau;
+        spread += (extent-spread)*Math.min(1,dt*.004);
+      }
       previous = now; draw();
     }
     frame = requestAnimationFrame(tick);
@@ -308,31 +363,40 @@ function createGalaxy() {
     pause.innerHTML = icon(paused?'play':'pause'); icons();
   }
   new ResizeObserver(() => {
-    const ratio = Math.min(devicePixelRatio,2);
+    const ratio = Math.min(devicePixelRatio,1.7);
     canvas.width = Math.max(1,Math.round(canvas.clientWidth*ratio));
     canvas.height = Math.max(1,Math.round(canvas.clientHeight*ratio));
     draw();
   }).observe(canvas);
   new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; motion(); }).observe(canvas);
   document.addEventListener('visibilitychange',motion);
-  systemMotion.addEventListener('change',motion);
-  pause.onclick = () => { paused = !paused; remember('paxom-galaxy-paused',paused); motion(); };
+  systemMotion.addEventListener('change',() => { motion(); draw(); });
+  pause.onclick = () => {
+    paused = !paused; remember('paxom-galaxy-paused',paused);
+    if (paused) spread = extent;
+    motion();
+    if (paused) draw();
+  };
   return (reviewed, chosen) => {
-    if (outer && total === reviewed && selected === chosen) return;
-    total = Math.max(0, Math.round(reviewed)); selected = Math.min(total,Math.max(0,Math.round(chosen)));
+    const nextTotal = Math.max(0, Math.round(Number(reviewed)||0));
+    const nextSelected = Math.min(nextTotal,Math.max(0,Math.round(Number(chosen)||0)));
+    const changed = total !== nextTotal || selected !== nextSelected;
+    total = nextTotal; selected = nextSelected;
     $('#galaxy-empty').hidden = !!total;
-    caption.hidden = !total;
+    caption.hidden = !total; artLabel.hidden = !total || !plate;
     if (!total) {
-      ctx?.clearRect(0,0,canvas.width,canvas.height);
-      motion(); return;
+      outer = []; core = []; spread = extent = .78; angle = -.24; time = 0;
+      draw(); motion(); return;
     }
+    if (!changed) return;
     const dots = Math.min(total,maxDots);
-    const picked = selected ? Math.max(1,Math.min(dots - (total > selected ? 1 : 0), Math.round(dots*selected/total))) : 0;
+    const marked = selected ? Math.max(1,Math.min(dots - (total > selected ? 1 : 0),Math.round(dots*selected/total))) : 0;
+    extent = Math.min(1.05,.78+Math.log1p(total)*.041);
     caption.innerHTML = `<span>Подходят ${count(selected)}</span><span>Остальные ${count(total-selected)}</span>${total > maxDots ? '<small>в масштабе</small>':''}`;
-    if (ctx) {
-      outer = layer(dots-picked,false); core = layer(picked,true);
-      draw(); motion();
-    }
+    if (!ctx) return;
+    outer = cohort(dots-marked,false,outer);
+    core = cohort(marked,true,core);
+    draw(); motion();
   };
 }
 const galaxy = createGalaxy();
@@ -945,6 +1009,7 @@ async function init() {
 }
 
 init();
+
 
 
 

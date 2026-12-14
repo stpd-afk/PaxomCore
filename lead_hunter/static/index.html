@@ -76,7 +76,7 @@
     </div>
     <div class="galaxy-legend" hidden>
       <p id="galaxy-empty" hidden>Галактика появится после проверки первой карточки.</p>
-      <div id="galaxy-caption" hidden></div>
+      <div id="galaxy-caption" hidden></div><div id="galaxy-art-label" hidden><a href="https://esahubble.org/images/heic0719a/" target="_blank" rel="noopener noreferrer">M74 • NASA, ESA, and The Hubble Heritage (STScI/AURA)-ESA/Hubble Collaboration</a> <a class="galaxy-license" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · Ч/б адаптация</div>
       <button class="icon-button" id="galaxy-pause" hidden aria-label="Приостановить вращение"><i data-lucide="pause"></i></button>
     </div>
   </section>
@@ -90,6 +90,7 @@
         </div>
       </div>
       <div class="toolbar"><label class="saved-search"><i data-lucide="search"></i><input id="saved-query" type="search" placeholder="Название, адрес или контакт" aria-label="Поиск по сохранённым лидам"></label><select id="saved-city" aria-label="Город сохранённых лидов"><option value="">Все города</option></select><select id="saved-channel" aria-label="Канал связи"><option value="">Любой контакт</option><option value="phone">Телефон</option><option value="email">Email</option><option>Telegram</option><option>WhatsApp</option><option>Viber</option><option>Max</option><option>VK</option></select><select id="sort" aria-label="Сортировка"><option value="score">По приоритету</option><option value="newest">Сначала новые</option><option value="name">По названию</option></select></div>
+      <p class="muted" id="filter-applied" aria-live="polite" hidden></p>
       <div class="selection-bar">
         <label class="toggle"><input type="checkbox" id="select-page" aria-label="Выбрать всю страницу" disabled>Вся страница</label><span id="selection-count">Выбрано: 0</span>
         <button class="button secondary" id="unselect">Снять выбор</button>
@@ -126,21 +127,34 @@
         <button type="button" data-preset="priority">Высокий приоритет без сетей</button>
         <button type="button" data-preset="check">Сайт на проверку</button>
       </div>
-      <label class="field">Сайт в источнике<select id="site-status">
-        <option value="">Любой статус</option>
-        <option value="verified">Сайт подтверждён</option>
-        <option value="absent">Сайт не указан в карточке</option>
-        <option value="unknown">Нужна проверка</option>
-      </select></label>
-      <p class="muted" id="unknown-hint" hidden>До проверки сайта приоритет не выше 59 баллов.</p>
-      <label class="toggle"><input type="checkbox" id="verified"> Только проверенные компании</label>
-      <p class="muted hint">Подтверждён город и найден контакт. Наличие сайта не обязательно.</p>
-      <label class="toggle"><input type="checkbox" id="has-contact"> Есть контакт для связи</label>
-      <label class="toggle"><input type="checkbox" id="exclude-chains"> Исключить сети</label>
-      <label class="field">Приоритет<select id="priority"><option value="">Любой</option><option value="HIGH">Высокий</option><option value="MEDIUM">Средний</option><option value="LOW">Низкий</option></select></label>
-      <div class="filter-row"><label class="field">Оценка лида от<input id="lead-min" type="number" min="0" max="100" placeholder="0"></label><label class="field">до<input id="lead-max" type="number" min="0" max="100" placeholder="100"></label></div>
+      <section class="filters-block" aria-labelledby="filter-site-heading">
+        <h3 id="filter-site-heading">Статус сайта</h3>
+        <label class="field" for="site-status">Сведения из карты<select id="site-status" aria-describedby="filter-site-note">
+          <option value="">Любой статус</option>
+          <option value="verified">Сайт подтверждён</option>
+          <option value="absent">Сайт не указан в карточке</option>
+          <option value="unknown">Нужна проверка</option>
+        </select></label>
+        <p class="muted" id="filter-site-note">«Сайт не указан» означает, что ссылки нет в карточке, а не что сайта нет.</p>
+        <p class="muted filter-note" id="unknown-hint" hidden>До проверки сайта приоритет не выше 59 баллов.</p>
+        <p class="muted filter-note" id="site-checks-note" hidden>Проверка качества доступна только для подтверждённых сайтов.</p>
+      </section>
+      <section class="filters-block" aria-labelledby="filter-company-heading">
+        <h3 id="filter-company-heading">Проверка компании</h3>
+        <label class="toggle"><input type="checkbox" id="verified" aria-describedby="verification-note"> Только проверенные компании</label>
+        <p class="muted hint" id="verification-note">Город подтверждён и найден контакт. Наличие сайта не обязательно.</p>
+        <div class="filter-row">
+          <label class="toggle"><input type="checkbox" id="has-contact"> Есть контакт для связи</label>
+          <label class="toggle"><input type="checkbox" id="exclude-chains"> Исключить сети</label>
+        </div>
+      </section>
+      <section class="filters-block" aria-labelledby="filter-score-heading">
+        <h3 id="filter-score-heading">Приоритет</h3>
+        <label class="field">Уровень<select id="priority"><option value="">Любой</option><option value="HIGH">Высокий</option><option value="MEDIUM">Средний</option><option value="LOW">Низкий</option></select></label>
+        <div class="filter-row"><label class="field">Оценка лида от<input id="lead-min" type="number" min="0" max="100" placeholder="0"></label><label class="field">до<input id="lead-max" type="number" min="0" max="100" placeholder="100"></label></div>
+      </section>
       <fieldset id="site-checks">
-        <legend>Оценка сайта</legend>
+        <legend>Качество сайта</legend>
         <label class="toggle"><input id="issues-only" type="checkbox"> Обнаружены проблемы</label>
         <div class="filter-row"><label class="field">Балл сайта от<input id="website-min" type="number" min="0" max="100" placeholder="0"></label><label class="field">до<input id="website-max" type="number" min="0" max="100" placeholder="100"></label></div>
         <div class="filter-row">
@@ -167,5 +181,6 @@
 <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="publishing-title"><header class="section-heading"><h2 id="publishing-title">Публикация демо</h2><button class="icon-button" id="close-settings" title="Закрыть настройки" aria-label="Закрыть настройки"><i data-lucide="x"></i></button></header><div class="publication-config"><form id="publishing-form"><label class="field">Владелец GitHub<input id="github-owner" required autocomplete="off"></label><label class="field">Отдельный public-репозиторий<input id="github-repo" required autocomplete="off"></label><label class="field">Существующая ветка<input id="github-branch" required value="main"></label><label class="toggle"><input id="github-dedicated" type="checkbox" required> Только статические демо</label><label class="toggle"><input id="github-enable" type="checkbox"> Разрешить настройку Pages при публикации</label><button class="button primary" type="submit"><i data-lucide="check"></i>Проверить и сохранить</button></form><p class="status" id="settings-status" aria-live="polite"></p><p class="muted">Локальная авторизация: установите <a href="https://cli.github.com/" target="_blank" rel="noopener">GitHub CLI</a> и выполните <code>gh auth login --hostname github.com</code>. Токен в интерфейс вводить не нужно. Репозиторий должен быть публичным и иметь начальный коммит.</p></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 </body></html>
+
 
 

@@ -1,0 +1,7 @@
+NGC 628 (M74)
+Source: https://esahubble.org/images/heic0719a/
+Original JPEG: https://cdn.esahubble.org/archives/images/screen/heic0719a.jpg
+Credit: NASA, ESA, and The Hubble Heritage (STScI/AURA)-ESA/Hubble Collaboration
+Licence: Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/)
+ESA/Hubble copyright terms: https://esahubble.org/public/copyright/
+Changes at display time: desaturated, resampled/masked, tilted and rotated against a black workspace, with independently drawn application data markers. ESA, NASA, and Hubble participants do not endorse this application.

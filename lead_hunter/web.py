@@ -630,6 +630,7 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                 'lucide.min.js': 'application/javascript; charset=utf-8',
                 'app.css': 'text/css; charset=utf-8',
                 'paxomcore-mark.svg': 'image/svg+xml',
+                'paxom-galaxy.jpg': 'image/jpeg',
                 'vendor/leaflet/leaflet.css': 'text/css; charset=utf-8',
                 'vendor/leaflet/leaflet.draw.css': 'text/css; charset=utf-8',
                 'vendor/leaflet/leaflet.js': 'application/javascript; charset=utf-8',

@@ -380,3 +380,57 @@ dialog { width: min(500px,96vw); max-width: 96vw; max-height: 94dvh; }
   #home:has(#job-panel:not([hidden])) #home-content { padding-top:clamp(128px,33vh,205px); }
   .job-panel { padding-block:12px; }
 }
+
+/* The atlas is one illustration, not a set of decorative orbit tracks. */
+#galaxy { background:radial-gradient(ellipse at 50% 36%,#171717 0,#0b0b0b 46%,#050505 86%); }
+#galaxy::after { display:none; }
+#galaxy-art-label { padding-right:9px; border-right:1px solid #484848; order:-1; color:#a7a7a7; }
+#galaxy-caption { align-items:baseline; gap:11px; }
+@media(max-width:475px) {
+  #galaxy-art-label { font-size:10px; padding-right:5px; }
+  .galaxy-legend { gap:5px; }
+  #galaxy-caption { gap:6px; }
+}
+
+/* Independent controls, sharp glass frame and a pinned footer on short windows. */
+#filter-dialog { width:min(560px,96vw); border:1px solid #626262; background:linear-gradient(122deg,#232323,#161616 46%,#141414); }
+#filter-dialog .filter-body { gap:10px; }
+#filter-dialog .section-heading { background:#1b1b1b; }
+#filter-dialog .filters-block { display:grid; gap:7px; padding:12px 0 0; border-top:1px solid #444; min-width:0; }
+#filter-dialog .filters-block h3,#site-checks legend { font-size:15px; letter-spacing:-.015em; }
+#filter-dialog .filters-block .hint { margin:0 0 1px 24px; }
+#filter-dialog .presets { border:0; padding-bottom:2px; }
+#filter-dialog .presets button:hover { color:#fff; border-color:#a5a5a5; background:#383838; }
+#filter-dialog .presets button[aria-pressed=true] { color:#101010; border-color:#eee; background:#eaeaea; }
+#filter-dialog .presets button[aria-pressed=true]::before { content:'✓'; margin-right:5px; }
+#filter-dialog .filter-note { padding:6px 9px; background:#ffffff0e; border-left:2px solid #8e8e8e; }
+#filter-dialog #site-checks { margin-top:5px; padding-bottom:3px; }
+#filter-dialog :is(input,select,button):focus-visible { outline:2px solid #f3f3f3; outline-offset:3px; }
+#filter-dialog :disabled { opacity:.55; cursor:not-allowed; }
+@media(max-height:630px) {
+  #filter-dialog { max-height:94svh; }
+  #filter-dialog .section-heading { padding-block:7px; }
+  #filter-dialog .filter-body { padding-block:12px; }
+}
+
+.art-credit { position:relative; }
+.art-credit summary { color:#c7c7c7; font-weight:400; white-space:nowrap; }
+.art-note { position:absolute; inset:auto 0 100% auto; width:min(300px,82vw); text-align:left; background:#161616; color:#d8d8d8; border:1px solid #656565; padding:10px 12px; margin-bottom:8px; box-shadow:var(--shadow); line-height:1.44; }
+.art-note a { text-decoration:underline; text-underline-offset:2px; }
+@media(max-width:505px) { .art-note { inset:auto auto 100% 0; } }
+
+
+/* Viewable source credit is adjacent to the data legend and not a tooltip. */
+#filter-applied { padding:9px 0 0; color:#cecece; overflow-wrap:anywhere; }
+#galaxy-art-label { order:-1; border:0; margin-right:auto; max-width:88ch; min-width:0; text-align:left; padding:0; font-size:11px; color:#b7b7b7; }
+#galaxy-art-label a { color:#b7b7b7; }
+#galaxy-art-label a:hover,#galaxy-art-label a:focus-visible { color:#fff; }
+#galaxy-art-label .galaxy-license { white-space:nowrap; }
+#galaxy-caption { flex:none; }
+#galaxy-caption span:last-of-type::before { background:none; border:1px solid #adadad; }
+#galaxy-pause { flex:none; }
+@media(max-width:680px) {
+  .galaxy-legend { flex-wrap:wrap; row-gap:2px; justify-content:flex-start; }
+  #galaxy-art-label { flex: 1 1 100%; }
+  #home:has(#job-panel:not([hidden])) #home-content { padding-bottom:67px; }
+}

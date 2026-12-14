@@ -17,7 +17,7 @@ csc = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
 # Add new modules only after reviewing the public package contents.
 modules = """agents browser_metrics browser_source config contacts db demo_http demos desktop
 lead_rules main map_dom map_geo models publishing smart_discovery telegram_bot web website_analyzer""".split()
-assets = "index.html app.css app.js lucide.LICENSE lucide.min.js paxomcore-mark.svg".split()
+assets = "index.html app.css app.js lucide.LICENSE lucide.min.js paxomcore-mark.svg paxom-galaxy.jpg paxom-galaxy.CREDIT.txt".split()
 # Leaflet 1.9.4 and Leaflet.draw 1.0.4: exact distributable files, no checkout or package cache.
 leaflet = """leaflet.css leaflet.draw.css leaflet.js leaflet.draw.js Leaflet.LICENSE Leaflet.Draw.LICENSE
 images/layers-2x.png images/layers.png images/marker-icon-2x.png images/marker-icon.png
