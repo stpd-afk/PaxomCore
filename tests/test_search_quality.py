@@ -14,6 +14,7 @@ from lead_hunter.browser_source import BrowserSearchResult, MapsBrowserAgent
 from lead_hunter.config import AppConfig
 from lead_hunter.db import LeadStore
 from lead_hunter.lead_rules import commercial_fit, is_public_organization
+from lead_hunter.map_geo import company_point
 from lead_hunter.models import Lead, SearchArea, SearchParams
 
 
@@ -118,16 +119,15 @@ class SearchQualityTests(unittest.TestCase):
             self.assertEqual(store.browser_stats()["unique_reviewed"], 1)
 
     def test_coordinates_belong_to_company_not_map_viewport(self):
-        agent = MapsBrowserAgent(AppConfig())
         soup = BeautifulSoup('<script type="application/ld+json">' + json.dumps([
             {"name": "Другая компания", "geo": {"longitude": 37.6, "latitude": 55.7}},
             {"name": "Щебень", "geo": {"longitude": 39.0, "latitude": 45.1}},
         ]) + '</script>', "html.parser")
-        entity = agent._business_entity(soup, "Щебень")
-        self.assertEqual(agent._coordinates(soup, entity), (39.0, 45.1))
-        self.assertIsNone(agent._coordinates(soup, {}))
+        url = "https://2gis.ru/firm/123?m=37.6,55.7%2F13"
+        self.assertEqual(company_point(soup, soup, url, "Щебень"), (39.0, 45.1))
+        self.assertIsNone(company_point(soup, soup, url, "Неизвестная компания"))
         unrelated = BeautifulSoup('<div itemscope><meta itemprop="longitude" content="39"><meta itemprop="latitude" content="45.1"></div>', "html.parser")
-        self.assertIsNone(agent._coordinates(unrelated, {}))
+        self.assertIsNone(company_point(unrelated, unrelated, url, "Щебень"))
 
     def test_card_identity_matches_legacy_reviews_and_saved_regional_urls(self):
         with tempfile.TemporaryDirectory() as directory, closing(LeadStore(Path(directory) / "test.db")) as store:

@@ -16,8 +16,12 @@ csc = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
 
 # Add new modules only after reviewing the public package contents.
 modules = """agents browser_metrics browser_source config contacts db demo_http demos desktop
-lead_rules main map_dom models publishing telegram_bot web website_analyzer""".split()
+lead_rules main map_dom map_geo models publishing smart_discovery telegram_bot web website_analyzer""".split()
 assets = "index.html app.css app.js lucide.LICENSE lucide.min.js paxomcore-mark.svg".split()
+# Leaflet 1.9.4 and Leaflet.draw 1.0.4: exact distributable files, no checkout or package cache.
+leaflet = """leaflet.css leaflet.draw.css leaflet.js leaflet.draw.js Leaflet.LICENSE Leaflet.Draw.LICENSE
+images/layers-2x.png images/layers.png images/marker-icon-2x.png images/marker-icon.png
+images/marker-shadow.png images/spritesheet-2x.png images/spritesheet.png images/spritesheet.svg""".split()
 packages = set("""annotated_types beautifulsoup4 bs4 dotenv greenlet numpy numpy.libs PIL pillow
 playwright pydantic pydantic_core pyee python_dotenv pyyaml shapely shapely.libs soupsieve
 typing_inspection typing_extensions yaml _yaml""".split())
@@ -88,7 +92,7 @@ def main(sdk):
         z.write(libs / "typing_extensions.py","Lib/site-packages/typing_extensions.py")
         for module in modules:
             z.write(root / "lead_hunter" / (module + ".py"),"lead_hunter/" + module + ".py")
-        for name in assets:
+        for name in [*assets, *("vendor/leaflet/" + name for name in leaflet)]:
             z.write(static / name, "lead_hunter/static/" + name)
     target = dest / "PaxomCore-Setup.exe"
     compile_cs("Setup", target, "/r:System.IO.Compression.dll", str(desktop / "Installation.cs"),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+import math
 import re
 import tempfile
 import threading
@@ -21,6 +22,7 @@ from .db import LeadStore
 from .lead_rules import Evidence, LeadFilters, assess, public_channels
 from .models import SearchParams
 from .contacts import contact_channel, normalize_contact_url
+from .smart_discovery import PLAN_LABEL, PLAN_VERSION, all_categories, build_plan, category_for, inspect_candidate
 
 
 JOBS: dict[str, dict[str, object]] = {}
@@ -58,8 +60,14 @@ def _source_label(row) -> str:
 
 
 def _lead_row(row) -> dict[str, object]:
-    rating = assess(Evidence.from_row(row))
+    evidence = Evidence.from_row(row)
+    rating = assess(evidence)
+    category = category_for(row["smart_category"])
+    candidate = inspect_candidate(evidence, rating, category) if category else None
     return {
+        "smart_category": row["smart_category"],
+        "smart_reason": candidate.reason if candidate else None,
+        "smart_next_action": candidate.next_action if candidate else None,
         "fit_score": rating.score,
         "fit_priority": rating.priority,
         "verified": rating.verified,
@@ -161,23 +169,71 @@ def _job_snapshot(job: dict) -> dict:
     return snapshot
 
 
+def _values(payload: dict, key: str, fallback: str):
+    raw = payload.get(key)
+    if raw is None:
+        return [fallback] if fallback else []
+    if not isinstance(raw, list) or len(raw) > 20 or any(not isinstance(x, str) for x in raw):
+        raise ValueError("Выберите не более 20 значений в каждом списке")
+    return list(dict.fromkeys(x.strip() for x in raw if x.strip()))
+
+
+def _scope(payload: dict):
+    source = str(payload.get("source") or "2gis")
+    if source not in {"2gis", "yandex"}:
+        raise ValueError("Неизвестный источник")
+    city = str(payload.get("city") or "").strip()
+    cities = _values(payload, "cities", city)
+    geo_mode = str(payload.get("geo_mode") or "city")
+    if geo_mode not in {"city", "area"}:
+        raise ValueError("Неизвестный режим географии")
+    if geo_mode == "area" and not payload.get("search_area"):
+        raise ValueError("Выделите область на карте")
+    locations = [""] if geo_mode == "area" else cities or [city]
+    params = [
+        SearchParams(niche="услуги", city=location,
+                     search_area=payload.get("search_area") if geo_mode == "area" else None)
+        for location in locations
+    ]
+    return source, geo_mode, params
+
+
+def smart_plan(payload: dict) -> dict:
+    source, mode, locations = _scope(payload)
+    return {
+        "version": PLAN_VERSION, "evidence_label": PLAN_LABEL,
+        "plan": [category.to_json() for category in build_plan(payload.get("smart_categories"))],
+        "available_categories": all_categories(),
+        "source": source, "geo_mode": mode,
+        "cities": [location.city for location in locations if location.city],
+    }
+
+
+def _area_rejection(params: SearchParams, coords: str | None) -> str | None:
+    if params.search_area is None:
+        return None
+    try:
+        point = json.loads(coords or "{}")
+        lon, lat = point["lon"], point["lat"]
+        if (type(lon) not in (float, int) or type(lat) not in (float, int)
+                or not math.isfinite(lon) or not math.isfinite(lat)
+                or not -180 <= lon <= 180 or not -90 <= lat <= 90):
+            return "coordinates_missing"
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return "coordinates_missing"
+    return None if params.search_area.contains((lon, lat)) else "outside_area"
+
+
 def start_search(payload: dict[str, object]) -> str:
     job_id = uuid.uuid4().hex
-    source = str(payload.get("source") or "2gis")
+    source, geo_mode, locations = _scope(payload)
     niche = str(payload.get("niche") or "").strip()
-    city = str(payload.get("city") or "").strip()
-    def values(key: str, fallback: str) -> list[str]:
-        raw = payload.get(key)
-        if raw is None:
-            return [fallback] if fallback else []
-        if not isinstance(raw, list) or len(raw) > 20 or any(not isinstance(x, str) for x in raw):
-            raise ValueError('Выберите не более 20 значений в каждом списке')
-        return list(dict.fromkeys(x.strip() for x in raw if x.strip()))
-    cities = values('cities', city)
-    categories = values('categories', niche)
-    city = cities[0] if cities else city
-    niche = categories[0] if categories else niche
-    discovery = bool(payload.get("discovery"))
+    categories = _values(payload, "categories", niche)
+    smart = payload.get("smart") is True
+    plan = build_plan(payload.get("smart_categories")) if smart else ()
+    if smart:
+        categories = [category.query for category in plan]
+    discovery = bool(payload.get("discovery")) and not smart
     normal_cards_only = bool(payload.get("normal_cards_only", True))
     workers = max(1, min(int(payload.get("workers") or 1), 2))
     search_filters = payload.get("search_filters", {})
@@ -186,33 +242,28 @@ def start_search(payload: dict[str, object]) -> str:
     criteria = LeadFilters.parse(search_filters)
     limit = max(1, min(int(payload.get("limit") or 20), 500))
     visible = bool(payload.get("visible", True))
-    if source not in {"2gis", "yandex"}:
-        raise ValueError("Неизвестный источник")
-    if not niche and not discovery:
+    if not categories and not discovery:
         raise ValueError("Укажите категорию или включите режим «Разнобой услуг»")
-    geo_mode = str(payload.get("geo_mode") or "city")
-    if geo_mode not in {"city", "area"}:
-        raise ValueError("Неизвестный режим географии")
-    if geo_mode == "area" and not payload.get("search_area"):
-        raise ValueError("Выделите область на карте")
-    search_params = SearchParams(
-        niche=niche or "услуги", city=city if geo_mode == "city" else "",
-        search_area=payload.get("search_area") if geo_mode == "area" else None,
-    )
-    scope_key = "commercial-v4:" + hashlib.sha256(json.dumps({
-        "params": search_params.model_dump(), "filters": search_filters,
-        "normal_cards_only": normal_cards_only,
-    }, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+    topics = ["услуги"] if discovery else categories
+    pairs = ([(location, category) for category in topics for location in locations] if smart
+             else [(location, category) for location in locations for category in topics])
     contexts = []
-    for target_city in ([''] if geo_mode == 'area' else cities or [city]):
-        for category in (['услуги'] if discovery else categories or [niche]):
-            params = SearchParams(niche=category, city=target_city, search_area=search_params.search_area)
-            key = 'commercial-v4:' + hashlib.sha256(json.dumps({'params': params.model_dump(), 'filters': search_filters, 'normal_cards_only': normal_cards_only}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
-            contexts.append((params, key))
+    for location, category in pairs:
+        params = SearchParams(niche=category, city=location.city, search_area=location.search_area)
+        prefix = f"smart-{PLAN_VERSION}:" if smart else "commercial-v5-area:" if geo_mode == "area" else "commercial-v4:"
+        key = prefix + hashlib.sha256(json.dumps({
+            "params": params.model_dump(), "filters": search_filters, "normal_cards_only": normal_cards_only,
+        }, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+        contexts.append((params, key))
     with JOBS_LOCK:
         if any(item["status"] in {"queued", "running", "waiting"} for item in JOBS.values()):
             raise ValueError("Один браузерный подбор уже выполняется")
-        JOBS[job_id] = {"status": "queued", "message": "Ожидание запуска", "started_at": datetime.now().isoformat(timespec="seconds"), "cancel_requested": False}
+        JOBS[job_id] = {
+            "status": "queued", "message": "Ожидание запуска", "mode": "smart" if smart else "manual",
+            "geo_mode": geo_mode, "target": limit, "plan": [category.to_json() for category in plan],
+            "run_reviewed": 0, "scanned": 0, "run_eligible": 0, "run_discovered": 0,
+            "started_at": datetime.now().isoformat(timespec="seconds"), "cancel_requested": False,
+        }
 
     def worker() -> None:
         search_params, scope_key = contexts[0]
@@ -235,6 +286,9 @@ def start_search(payload: dict[str, object]) -> str:
                 rejection_counts: dict[str, int] = {}
                 deferred_urls: set[str] = set()
                 inserted_total = 0
+                reviewed_urls: set[str] = set()
+                discovered_urls: set[str] = set()
+                batch_target = limit
                 metrics_total = empty_stats()
                 outcomes = {}
                 metrics_started = time.perf_counter()
@@ -259,7 +313,25 @@ def start_search(payload: dict[str, object]) -> str:
                         store.save_browser_run(job_id, source, merged)
                         metrics_saved_at = time.perf_counter()
 
+                def record_reviewed(urls) -> None:
+                    keys = [store._card_url(url) for url in urls if url]
+                    reviewed_urls.update(keys)
+                    discovered_urls.update(keys)
+                    with JOBS_LOCK:
+                        JOBS[job_id].update(
+                            run_reviewed=len(reviewed_urls), scanned=len(reviewed_urls),
+                            run_discovered=len(discovered_urls),
+                        )
+
+                def remember(urls) -> None:
+                    urls = list(urls)
+                    record_reviewed(urls)
+                    store.record_browser_reviews([url for url in urls if store._card_url(url) not in deferred_urls], scope_key)
+
                 def discovered(url: str, query: str) -> None:
+                    discovered_urls.add(store._card_url(url))
+                    with JOBS_LOCK:
+                        JOBS[job_id]["run_discovered"] = len(discovered_urls)
                     store.enqueue_browser_cards([url], scope_key, source, query)
                     store.mark_browser_attempt(url, scope_key)
 
@@ -282,14 +354,19 @@ def start_search(payload: dict[str, object]) -> str:
                     1,
                     limit * int(config.browser.get("max_no_site_share_percent", 35)) // 100,
                 )
-                if criteria.site_status == "absent":
+                if smart or criteria.site_status == "absent":
                     max_no_site = limit
                 min_no_site_score = int(config.browser.get("min_no_site_score", 70))
 
                 def accept(lead) -> bool:
                     nonlocal rejected_duplicates, rejected_no_site, accepted_no_site, inserted_total
-                    if should_stop() or inserted_total >= limit:
+                    # A parsed card counts even if it is out of area or rejected.
+                    if lead.source_url:
+                        record_reviewed([lead.source_url])
+                    if should_stop() or inserted_total >= batch_target:
                         return False
+                    if reason := _area_rejection(search_params, lead.coordinates):
+                        return reject(reason)
                     evidence = Evidence.from_lead(lead)
                     rating = assess(evidence)
                     is_no_site = rating.site_status == "absent"
@@ -304,6 +381,10 @@ def start_search(payload: dict[str, object]) -> str:
                         rating.channels and lead.address and (lead.category or lead.description)
                     ):
                         return reject("contact_or_site_evidence")
+                    category = category_for(search_params.niche) if smart else None
+                    candidate = inspect_candidate(evidence, rating, category) if category else None
+                    if smart and not candidate:
+                        return reject("smart_insufficient_evidence")
                     if not criteria.matches(evidence):
                         return reject("selected_filters")
                     if store.is_duplicate(lead):
@@ -318,15 +399,16 @@ def start_search(payload: dict[str, object]) -> str:
                     lead.is_good_fit = rating.priority == "HIGH"
                     lead.lead_priority = rating.priority
                     lead.reasons = lead.lead_reasons = rating.reasons
-                    lead.next_action = rating.next_action
-                    if not store.upsert(lead):
+                    lead.next_action = candidate.next_action if candidate else rating.next_action
+                    if not store.upsert(lead, smart_category=category.query if category else None):
                         rejected_duplicates += 1
                         return reject("duplicate")
                     inserted_total += 1
                     if is_no_site:
                         accepted_no_site += 1
                     with JOBS_LOCK:
-                        JOBS[job_id].update({"inserted": inserted_total, "found": inserted_total})
+                        JOBS[job_id].update({"inserted": inserted_total, "found": inserted_total,
+                                             "run_eligible": inserted_total})
                     return True
 
                 duplicates_total = 0
@@ -341,6 +423,7 @@ def start_search(payload: dict[str, object]) -> str:
                 idle_cycles = 0
                 exhausted = False
                 source_failure = ""
+                smart_failures = []
                 batch_size = max(1, int(config.browser.get("discovery_batch_size", 80)))
                 directions = discovery_category_groups()
                 cycle_batches = len(contexts) * ((len(directions) + batch_size - 1) // batch_size if discovery else 1)
@@ -357,6 +440,9 @@ def start_search(payload: dict[str, object]) -> str:
                     with JOBS_LOCK:
                         JOBS[job_id].update(current_city=search_params.city or 'Область карты', current_category=search_params.niche, combinations=len(contexts), target=limit)
                     inserted_before_batch = inserted_total
+                    batch_target = min(
+                        limit, inserted_total + max(1, math.ceil(limit / len(contexts))),
+                    ) if smart and batch_number <= len(contexts) else limit
                     discovery_queries = None
                     if discovery:
                         discovery_queries = store.next_discovery_queries(
@@ -379,7 +465,7 @@ def start_search(payload: dict[str, object]) -> str:
                     result = MapsBrowserAgent(config).search(
                         search_params,
                         source=source,
-                        limit=limit - inserted_total,
+                        limit=batch_target - inserted_total,
                         visible=visible,
                         on_progress=progress,
                         accept_lead=accept,
@@ -387,9 +473,7 @@ def start_search(payload: dict[str, object]) -> str:
                         normal_cards_only=normal_cards_only,
                         workers=workers,
                         is_card_seen=lambda url: store._card_url(url) in deferred_urls or store.browser_card_seen(url, scope_key) or not store.browser_card_retry_due(url, scope_key),
-                        remember_cards=lambda urls: store.record_browser_reviews(
-                            [url for url in urls if store._card_url(url) not in deferred_urls], scope_key
-                        ),
+                        remember_cards=remember,
                         discovery_queries=discovery_queries,
                         should_stop=should_stop,
                         on_metrics=metrics,
@@ -441,9 +525,21 @@ def start_search(payload: dict[str, object]) -> str:
                     incomplete = next((INCOMPLETE_SEARCH[outcome] for outcome in
                                        result.stats.get("query_outcomes", {}).values()
                                        if outcome in INCOMPLETE_SEARCH), "")
+                    if smart:
+                        if incomplete:
+                            smart_failures.append(last_messages[-1] if last_messages else incomplete)
+                        # One balanced first pass, then a single pass for leftover slots.
+                        if inserted_total < limit and batch_number >= 2 * len(contexts):
+                            source_failure = smart_failures[-1] if smart_failures else ""
+                            exhausted = not source_failure
+                            break
+                        continue
                     if inserted_total < limit and (idle_batches >= cycle_batches or incomplete):
                         reason = last_messages[-1] if incomplete and last_messages else incomplete
-                        if idle_cycles >= 2:
+                        if idle_cycles >= 2 or (
+                            geo_mode == "area" and incomplete == INCOMPLETE_SEARCH.get("coordinates_unavailable")
+                            and batch_number >= cycle_batches
+                        ):
                             source_failure = reason
                             exhausted = not source_failure
                             break
@@ -461,7 +557,13 @@ def start_search(payload: dict[str, object]) -> str:
                 elif source_failure:
                     status, message = "error", f"{source_failure} {saved}"
                 elif exhausted:
-                    status, message = "done", f"Новых подходящих карточек больше нет. {saved} Измените категорию или фильтры."
+                    reason = "В этом прогоне больше новых совпадений не найдено."
+                    if geo_mode == "area":
+                        reason = "В этом прогоне не найдено больше новых совпадений внутри выделенной области."
+                        missing = rejection_counts.get("coordinates_missing", 0)
+                        if missing:
+                            reason += f" Пропущено без точных координат: {missing}."
+                    status, message = "done", f"{reason} {saved} Измените категорию или фильтры."
                 else:
                     status, message = "done", f"Подбор выполнил лимит: {inserted_total}/{limit} новых лидов"
                 metrics({"phase": status})
@@ -528,6 +630,17 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                 'lucide.min.js': 'application/javascript; charset=utf-8',
                 'app.css': 'text/css; charset=utf-8',
                 'paxomcore-mark.svg': 'image/svg+xml',
+                'vendor/leaflet/leaflet.css': 'text/css; charset=utf-8',
+                'vendor/leaflet/leaflet.draw.css': 'text/css; charset=utf-8',
+                'vendor/leaflet/leaflet.js': 'application/javascript; charset=utf-8',
+                'vendor/leaflet/leaflet.draw.js': 'application/javascript; charset=utf-8',
+                'vendor/leaflet/Leaflet.LICENSE': 'text/plain; charset=utf-8',
+                'vendor/leaflet/Leaflet.Draw.LICENSE': 'text/plain; charset=utf-8',
+                **{f'vendor/leaflet/images/{name}': 'image/png' for name in (
+                    'layers-2x.png', 'layers.png', 'marker-icon-2x.png', 'marker-icon.png',
+                    'marker-shadow.png', 'spritesheet-2x.png', 'spritesheet.png',
+                )},
+                'vendor/leaflet/images/spritesheet.svg': 'image/svg+xml',
             }
             if name not in static_types:
                 self.send_error(404)
@@ -582,6 +695,7 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                 'sort': query.get('sort', ['score'])[0],
                 **{key: query[key][0] for key in LeadFilters.__dataclass_fields__ if key in query},
             }
+            LeadStore._browser_view(view)
             LeadFilters.parse(filters)
             store = LeadStore(project_path(load_config().database_path))
             try:
@@ -589,8 +703,8 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                 page_size = max(1, min(100, int(query.get('page_size', ['40'])[0])))
                 if (page - 1) * page_size > 2**63 - 1:
                     raise ValueError('Номер страницы слишком велик')
-                total = store.browser_leads(relevant=view == 'relevant', filters=filters, count_only=True)
-                rows = [_lead_row(row) for row in store.browser_leads(page_size, relevant=view == "relevant", filters=filters, offset=(page-1)*page_size)]
+                total = store.browser_leads(view=view, filters=filters, count_only=True)
+                rows = [_lead_row(row) for row in store.browser_leads(page_size, view=view, filters=filters, offset=(page-1)*page_size)]
             finally:
                 store.close()
             self._json({"leads": rows, "view": view, 'total': total, 'page': page, 'page_size': page_size})
@@ -632,6 +746,9 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
             from .demo_http import handle_demo_request
             from .publishing import handle_publishing_request
             if handle_demo_request(self, 'POST', parsed.path, payload) or handle_publishing_request(self, 'POST', parsed.path, payload):
+                return
+            if parsed.path == "/api/smart-plan":
+                self._json(smart_plan(payload))
                 return
             if parsed.path == "/api/search":
                 self._json({"job_id": start_search(payload)}, HTTPStatus.ACCEPTED)
@@ -681,7 +798,7 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                     raise ValueError("Не указана вкладка")
                 store = LeadStore(project_path(load_config().database_path))
                 try:
-                    deleted = store.delete_browser_leads(ids, relevant=payload.get("relevant"))
+                    deleted = store.delete_browser_leads(ids, relevant=payload.get("relevant"), view=payload.get("view"))
                     csv_updated = _export_snapshot(store)
                 finally:
                     store.close()
@@ -693,7 +810,10 @@ class LeadHunterHandler(BaseHTTPRequestHandler):
                 relevant = payload["relevant"]
                 store = LeadStore(project_path(load_config().database_path))
                 try:
-                    deleted = store.clear_browser_leads(relevant)
+                    view = payload.get("view")
+                    if view is not None and (view == "relevant") != relevant:
+                        raise ValueError("Указаны разные вкладки")
+                    deleted = store.clear_browser_leads(relevant, view=view)
                     csv_updated = _export_snapshot(store)
                 finally:
                     store.close()

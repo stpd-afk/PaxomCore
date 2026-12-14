@@ -23,7 +23,8 @@ from .agents import EMAIL_RE, PHONE_RE, clean_text, normalize_phone
 from .config import AppConfig
 from .contacts import extract_contact_links, extract_entity_contact_links, normalize_contact_url, normalize_web_url
 from .browser_metrics import BrowserMetrics, empty_stats
-from .map_dom import ACCESS_BLOCKED, CARD_READY, GROWTH, LIST_READY, PROBE
+from .map_dom import ACCESS_BLOCKED, CARD_READY, GROWTH, LIST_CHANGED, LIST_READY, PROBE
+from .map_geo import company_point, viewport_center
 from .lead_rules import canonical_card_url, commercial_fit, is_own_website, is_requested_location, normalize_text
 from .models import Lead, SearchParams
 from .website_analyzer import WebsiteAnalyzer
@@ -39,7 +40,8 @@ INCOMPLETE_SEARCH = {
     "container_missing": "Не удалось распознать список организаций. Выдача не считается пустой.",
     "loading_timeout": "Список организаций не успел загрузиться.",
     "navigation_error": "Страница поиска не открылась. Проверьте подключение к картам.",
-    "wrong_context": "Карты открыли другой регион. Проверьте населённый пункт.",
+    "wrong_context": "Карты сместили поиск за пределы выбранного места. Выдача не использована.",
+    "coordinates_unavailable": "Не у всех карточек есть подтверждённые координаты. Пустая область не подтверждена.",
     "pagination_error": "Следующая страница не открылась. Текущая позиция сохранена.",
     "load_error": "Карты вернули ошибку при загрузке списка.",
     "stalled": "Список не обновился. Сбор по этой категории не завершён.",
@@ -240,8 +242,17 @@ class MapsBrowserAgent:
                     if self._wrong_map_context(page, params, source):
                         result.stats.setdefault('query_outcomes', {})[query] = 'wrong_context'
                         result.messages.append(f"Wrong map context skipped: {page.url}")
-                        report("Карта открыла чужой регион; запрос пропущен")
+                        report(INCOMPLETE_SEARCH["wrong_context"])
                         continue
+                    if source == "2gis" and params.search_area is not None:
+                        if self._restrict_2gis_viewport(page):
+                            if not self._listing_ready(page, source, visible, report, should_stop, result):
+                                result.stats.setdefault('query_outcomes', {})[query] = 'cancelled' if result.cancelled else 'blocked'
+                                break
+                            if self._wrong_map_context(page, params, source):
+                                result.stats.setdefault('query_outcomes', {})[query] = 'wrong_context'
+                                report(INCOMPLETE_SEARCH["wrong_context"])
+                                continue
                     if checkpoint and self._valid_checkpoint(checkpoint, self._search_url(params, source, query)):
                         self._restore_listing_position(page, source, checkpoint, result, should_stop)
                     self._query_outcome = 'incomplete'
@@ -265,6 +276,10 @@ class MapsBrowserAgent:
                         self._query_outcome = 'limit'
                     elif result.cancelled or (should_stop and should_stop()):
                         self._query_outcome = 'cancelled'
+                    elif params.search_area is not None and self._query_outcome in {'empty', 'end', 'exhausted'}:
+                        # Missing points are not proof that the area is empty.
+                        if result.rejection_counts.get('coordinates_missing') and not result.leads:
+                            self._query_outcome = 'coordinates_unavailable'
                     if on_checkpoint and not result.blocked:
                         try:
                             state = self._result_state(page, source)
@@ -364,9 +379,13 @@ class MapsBrowserAgent:
         if params.search_area is not None:
             west, south, east, north = params.search_area.bounds
             lon, lat = (west + east) / 2, (south + north) / 2
-            zoom = max(3, min(18, int(math.log2(1125 / max(east - west, (north - south) * 1.5, .001)))))
+            # Leave room for the results sidebar and the higher map scale at
+            # higher latitudes. The displayed rectangle is only a search hint.
+            lat_scale = max(.1, math.cos(math.radians(lat)))
+            extent = max(east - west, (north - south) / lat_scale * 1.25, .001)
+            zoom = max(3, min(18, int(math.log2(1012 / extent))))
             if source == "2gis":
-                return f"https://2gis.ru/search/{quote(niche)}?" + urlencode({"m": f"{lon:.7f},{lat:.7f}/{zoom}"})
+                return f"https://2gis.ru/search/{quote(niche, safe='')}?" + urlencode({"m": f"{lon:.7f},{lat:.7f}/{zoom}"})
             return "https://yandex.ru/maps/?" + urlencode({
                 "text": niche, "ll": f"{lon:.7f},{lat:.7f}", "sll": f"{lon:.7f},{lat:.7f}",
                 "spn": f"{east-west:.7f},{north-south:.7f}",
@@ -395,9 +414,17 @@ class MapsBrowserAgent:
         }
 
     def _wrong_map_context(self, page, params: SearchParams, source: str) -> bool:
-        """Catch an explicit fallback to Moscow; card-address matching remains authoritative."""
+        """Catch explicit viewport jumps; company coordinates remain authoritative."""
         if params.search_area is not None:
-            return False
+            center = viewport_center(page.url, source) if isinstance(page.url, str) else None
+            if center is None:
+                # Some provider URLs do not expose the map view. Rely on proven
+                # coordinates in each card, not a guessed administrative region.
+                return False
+            west, south, east, north = params.search_area.bounds
+            x_pad = max((east - west) / 2, .02)
+            y_pad = max((north - south) / 2, .02)
+            return not (west - x_pad <= center[0] <= east + x_pad and south - y_pad <= center[1] <= north + y_pad)
         expected = self._location_context(params.city)
         expected_is_moscow = expected["2gis"] == "moscow" if source == "2gis" else "/moscow" in expected["yandex"]
         try:
@@ -547,6 +574,29 @@ class MapsBrowserAgent:
                     result.mark_blocked("listing")
                 return False
         return False
+
+    def _restrict_2gis_viewport(self, page) -> bool:
+        """Use 2GIS' labelled viewport filter if the public control is available."""
+        try:
+            toggle = page.get_by_role("checkbox", name="На карте", exact=True)
+            if toggle.count() != 1 or not toggle.is_visible():
+                toggle = page.get_by_role("button", name="На карте", exact=True)
+                # An unlabeled state could be a navigation action, not a filter.
+                if toggle.count() != 1 or not toggle.is_visible() or toggle.get_attribute("aria-pressed") != "false":
+                    return False
+            elif toggle.is_checked(timeout=1000):
+                return False
+            before = self._result_state(page, "2gis").get("ids", [])
+            toggle.click(timeout=2500)
+            try:
+                page.wait_for_function(LIST_CHANGED, arg={"source": "2gis", "ids": before}, timeout=2500, polling=200)
+            except PlaywrightTimeoutError:
+                pass  # Identical rows can also already fit the viewport.
+            return True
+        except PlaywrightError:
+            # Providers can omit or re-render the control. Exact local polygon
+            # validation is still required and does not depend on this filter.
+            return False
 
     @staticmethod
     def _card_urls(state: dict, normal_cards_only: bool = False) -> list[str]:
@@ -972,7 +1022,7 @@ class MapsBrowserAgent:
                 address = clean_text(address_link.get_text(' ', strip=True), 240)
         category = self._category(card)
         description = self._description(soup)
-        coordinates = self._coordinates(soup, entity)
+        coordinates = company_point(soup, card, page.url, name)
         detected_city = None
         if isinstance(entity.get("address"), dict):
             detected_city = entity["address"].get("addressLocality")
@@ -1152,16 +1202,6 @@ class MapsBrowserAgent:
                     if entity.get("address") or entity.get("geo") or entity.get("telephone"):
                         return entity
         return {}
-
-    def _coordinates(self, soup: BeautifulSoup, entity: dict) -> tuple[float, float] | None:
-        geo = entity.get("geo") or {}
-        longitude = geo.get("longitude") if isinstance(geo, dict) else None
-        latitude = geo.get("latitude") if isinstance(geo, dict) else None
-        try:
-            point = float(longitude), float(latitude)
-        except (TypeError, ValueError):
-            return None
-        return point if all(math.isfinite(v) for v in point) and -180 <= point[0] <= 180 and -85 <= point[1] <= 85 else None
 
     def _title(self, soup: BeautifulSoup) -> str | None:
         h1 = soup.select_one("h1")

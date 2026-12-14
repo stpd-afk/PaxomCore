@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256" role="img" aria-label="PaxomCore">
-  <rect x="1" y="1" width="62" height="62" rx="14" fill="#132C32"/>
-  <path fill="#F5FCFA" d="M13 56V28a19 19 0 1 1 19 19h-5l5-9a10 10 0 1 0-10-10v23Z"/>
-  <circle cx="32" cy="28" r="5" fill="#43CBB6"/>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#111111"/>
+  <path fill="#F5F5F5" d="M13 56V28a19 19 0 1 1 19 19h-5l5-9a10 10 0 1 0-10-10v23Z"/>
+  <circle cx="32" cy="28" r="5" fill="#ACACAC"/>
 </svg>

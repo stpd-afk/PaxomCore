@@ -119,15 +119,15 @@ class Setup : Form {
     static bool Owned(string path) {
         return File.Exists(path) && String.Equals(Link(path).TargetPath,executable,StringComparison.OrdinalIgnoreCase);
     }
-    static readonly Color ink=Color.FromArgb(19,44,50);
-    static readonly Color accent=Color.FromArgb(0,108,104);
+    static readonly Color ink=Color.FromArgb(27,27,27);
+    static readonly Color accent=Color.FromArgb(23,23,23);
     void Configure(Button button,string label,int left,int top,int width,bool primary) {
         button.SetBounds(left,top,width,41);
         button.Text=label;
         button.BackColor=primary?accent:Color.White;
         button.ForeColor=primary?Color.White:ink;
         button.FlatStyle=FlatStyle.Flat;
-        button.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(206,219,219);
+        button.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(208,208,208);
         button.Cursor=Cursors.Hand;
         Controls.Add(button);
     }
@@ -136,7 +136,7 @@ class Setup : Form {
         unattended=quiet;
         Text="PaxomCore";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        BackColor=Color.FromArgb(243,246,246); ForeColor=ink;
+        BackColor=Color.FromArgb(248,248,248); ForeColor=ink;
         Font=new Font("Segoe UI",10); ClientSize=new Size(640,395);
         FormBorderStyle=FormBorderStyle.FixedSingle;
         MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
@@ -149,7 +149,7 @@ class Setup : Form {
         var title=new Label {Text=File.Exists(executable)?"Обновление приложения":"Установка приложения",
             Font=new Font("Segoe UI Semibold",19)};
         title.SetBounds(28,98,580,46); Controls.Add(title);
-        status.SetBounds(31,150,575,55); status.ForeColor=Color.FromArgb(56,84,88);
+        status.SetBounds(31,150,575,55); status.ForeColor=Color.FromArgb(76,76,76);
         status.Text=File.Exists(executable)?"База, настройки и профиль останутся на месте.\r\n%LOCALAPPDATA%\\PaxomCore\\Data":
             "Только для вашей учётной записи Windows\r\n%LOCALAPPDATA%\\PaxomCore\\App";
         Controls.Add(status);

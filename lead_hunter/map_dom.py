@@ -91,15 +91,26 @@ LIST_READY = r"""args => {
  return state.root_found && !!(state.ids.length || state.end || state.error);
 }"""
 
+# Optional public viewport-only filter. Unlike the scroll wait, a legitimate
+# filter update can remove some rows without adding any.
+LIST_CHANGED = r"""args => {
+ if((""" + ACCESS_BLOCKED + r""")())return true;
+ const state=(""" + PROBE + r""")({source:args.source,summary:true});
+ return state.end || state.error || (!state.loading && state.ids.join(',') !== args.ids.join(','));
+}"""
+
 CARD_READY = r"""() => {
  const title=document.querySelector('h1');
  if(!title||!title.textContent.trim())return false;
  for(let p=title.parentElement;p&&p!==document.body;p=p.parentElement){
-  if(p.querySelector('a[href*="/geo/"],[itemprop="address"],.business-contacts-view__address,[data-testid*="address"]'))return true;
+  if(p.querySelector('a[href*="/geo/"],[itemprop="address"],.business-contacts-view__address,[data-testid*="address"],[itemprop="geo"][itemtype$="/GeoCoordinates"],[itemprop="geo"][itemtype$=":GeoCoordinates"]'))return true;
   if(p.querySelectorAll('h1').length===1&&p.innerText.length<10000&&p.querySelector('a[href^="tel:"],a[href^="mailto:"]'))return true;
  }
+ if(document.head?.querySelector('link[rel~="canonical"],meta[property="og:url"]')
+    &&document.head.querySelector('meta[property="place:location:latitude"],meta[property="business:contact_data:latitude"]')
+    &&document.head.querySelector('meta[property="place:location:longitude"],meta[property="business:contact_data:longitude"]'))return true;
  const expected=title.textContent.trim().toLowerCase();
  return Array.from(document.querySelectorAll('script[type="application/ld+json"]')).some(n=>{
-  try{const scan=v=>Array.isArray(v)?v.some(scan):v&&typeof v==='object'&&((String(v.name||'').trim().toLowerCase().startsWith(expected)&&(v.address||v.telephone||v.geo))||scan(v['@graph']));return !!scan(JSON.parse(n.textContent))}catch{return false}
+  try{const scan=v=>Array.isArray(v)?v.some(scan):v&&typeof v==='object'&&((String(v.name||'').trim().toLowerCase().startsWith(expected)&&(v.address||v.telephone||v.geo))||scan(v['@graph'])||scan(v.mainEntity));return !!scan(JSON.parse(n.textContent))}catch{return false}
  });
 }"""

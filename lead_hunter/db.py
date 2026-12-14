@@ -254,6 +254,8 @@ class LeadStore:
         for sql in (
             "CREATE INDEX IF NOT EXISTS idx_browser_reviews_canonical_scope "
             "ON browser_card_reviews(canonical_url, scope_key)",
+            "CREATE INDEX IF NOT EXISTS idx_browser_smart_pending "
+            "ON leads(smart_category, id) WHERE source LIKE 'browser:%' AND is_relevant = 0",
             "CREATE INDEX IF NOT EXISTS idx_browser_leads_canonical "
             "ON leads(canonical_url) WHERE source LIKE 'browser:%'",
             "CREATE INDEX IF NOT EXISTS idx_browser_reviews_missing_canonical "
@@ -365,6 +367,7 @@ class LeadStore:
             "merged_from": "ALTER TABLE leads ADD COLUMN merged_from TEXT",
             "source_url": "ALTER TABLE leads ADD COLUMN source_url TEXT",
             "lead_type": "ALTER TABLE leads ADD COLUMN lead_type TEXT NOT NULL DEFAULT 'unknown'",
+            "smart_category": "ALTER TABLE leads ADD COLUMN smart_category TEXT",
             "reasons": "ALTER TABLE leads ADD COLUMN reasons TEXT",
             "is_good_fit": "ALTER TABLE leads ADD COLUMN is_good_fit INTEGER NOT NULL DEFAULT 0",
             "is_relevant": "ALTER TABLE leads ADD COLUMN is_relevant INTEGER NOT NULL DEFAULT 0",
@@ -421,7 +424,7 @@ class LeadStore:
             if column not in columns:
                 self.conn.execute(sql)
 
-    def upsert(self, lead: Lead) -> bool:
+    def upsert(self, lead: Lead, *, smart_category: str | None = None) -> bool:
         fingerprint = lead_fingerprint(lead)
         values = lead.model_dump()
         values["website"] = str(lead.website) if lead.website else None
@@ -469,7 +472,7 @@ class LeadStore:
                 freshness_status, owner_access_score, automation_fit_score,
                 final_score, business_opportunity_score, legal_status,
                 legal_status_source, legal_status_checked_at,
-                legal_status_reason, created_at, canonical_url
+                legal_status_reason, created_at, canonical_url, smart_category
             )
             VALUES (
                 :fingerprint, :company_name, :website, :phone, :email, :city,
@@ -489,10 +492,10 @@ class LeadStore:
                 :freshness_status, :owner_access_score, :automation_fit_score,
                 :final_score, :business_opportunity_score, :legal_status,
                 :legal_status_source, :legal_status_checked_at,
-                :legal_status_reason, :created_at, :canonical_url
+                :legal_status_reason, :created_at, :canonical_url, :smart_category
             )
             """,
-            {"fingerprint": fingerprint, **values},
+            {"fingerprint": fingerprint, **values, "smart_category": smart_category},
         )
         self.conn.commit()
         return cur.rowcount > 0
@@ -794,12 +797,16 @@ class LeadStore:
         filters: dict[str, object] | None = None,
         offset: int = 0,
         count_only: bool = False,
+        *,
+        view: str | None = None,
     ) -> list[sqlite3.Row] | int:
         where = ["source LIKE 'browser:%'"]
         params: list[object] = []
         if relevant is not None:
             where.append("is_relevant = ?")
             params.append(int(relevant))
+        if view is not None:
+            where.append(self._browser_view(view))
         filters = filters or {}
         if filters.get('q'):
             self.conn.create_function('lead_casefold', 1, lambda value: str(value or '').casefold())
@@ -864,7 +871,20 @@ class LeadStore:
         self.conn.commit()
         return cursor.rowcount > 0
 
-    def delete_browser_leads(self, lead_ids: Iterable[int], relevant: bool | None = None) -> int:
+    @staticmethod
+    def _browser_view(view: str) -> str:
+        conditions = {
+            "candidates": "is_relevant = 0 AND smart_category IS NULL",
+            "potential": "is_relevant = 0 AND smart_category IS NOT NULL",
+            "relevant": "is_relevant = 1",
+        }
+        if not isinstance(view, str) or view not in conditions:
+            raise ValueError("Неизвестная вкладка")
+        return conditions[view]
+
+    def delete_browser_leads(
+        self, lead_ids: Iterable[int], relevant: bool | None = None, *, view: str | None = None,
+    ) -> int:
         ids = [int(item) for item in lead_ids]
         if not ids:
             return 0
@@ -874,29 +894,30 @@ class LeadStore:
         if relevant is not None:
             where.append("is_relevant = ?")
             params.append(int(relevant))
+        if view is not None:
+            where.append(self._browser_view(view))
         cursor = self.conn.execute(f"DELETE FROM leads WHERE {' AND '.join(where)}", tuple(params))
         self.conn.commit()
         return cursor.rowcount
 
-    def clear_browser_leads(self, relevant: bool) -> int:
-        cursor = self.conn.execute(
-            "DELETE FROM leads WHERE source LIKE 'browser:%' AND is_relevant = ?",
-            (int(relevant),),
-        )
+    def clear_browser_leads(self, relevant: bool, *, view: str | None = None) -> int:
+        where = self._browser_view(view if view is not None else "relevant" if relevant else "candidates")
+        cursor = self.conn.execute(f"DELETE FROM leads WHERE source LIKE 'browser:%' AND {where}")
         self.conn.commit()
         return cursor.rowcount
 
     def browser_stats(self) -> dict[str, int]:
         stats = dict.fromkeys((
-            "total", "verified", "analyzed", "stale", "one_page", "no_mobile", "candidates_count",
+            "total", "verified", "analyzed", "stale", "one_page", "no_mobile", "candidates_count", "potential_count",
             "relevant_count", "high_priority", "no_site", "site_unknown", "issues_count",
         ), 0)
         inputs = ", ".join(Evidence._fields)
-        for row in self.conn.execute(f"SELECT {inputs}, is_relevant FROM leads WHERE source LIKE 'browser:%'"):
+        for row in self.conn.execute(f"SELECT {inputs}, is_relevant, smart_category FROM leads WHERE source LIKE 'browser:%'"):
             e = Evidence.from_row(row)
             result = assess(e)
             stats["total"] += 1
-            stats["relevant_count" if row["is_relevant"] else "candidates_count"] += 1
+            bucket = "relevant_count" if row["is_relevant"] else "potential_count" if row["smart_category"] else "candidates_count"
+            stats[bucket] += 1
             stats["high_priority"] += result.priority == "HIGH"
             stats["no_site"] += result.site_status == "absent"
             stats["site_unknown"] += result.site_status == "unknown"

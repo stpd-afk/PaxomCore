@@ -46,14 +46,14 @@ for (const contact of item.social_links || []) { const url = contactURL(contact.
   }
   return out || '<span class="muted">Прямые контакты не найдены</span>';
 }
-let view = 'candidates', page = 1, pageSize = 40, total = 0, rows = [], loadId = 0;
-const selections = {candidates:new Set(stored('lh-picks-candidates', [])), relevant:new Set(stored('lh-picks-relevant', []))};
+let view = 'home', page = 1, pageSize = 40, total = 0, rows = [], loadId = 0;
+const selections = {potential:new Set(stored('lh-picks-potential', [])),candidates:new Set(stored('lh-picks-candidates', [])), relevant:new Set(stored('lh-picks-relevant', []))};
 const settings = stored('lh-search', {});
 let cities = Array.isArray(settings.cities) && settings.cities.length ? settings.cities.slice(0,20) : [];
 let categories = Array.isArray(settings.categories) && settings.categories.length ? settings.categories.slice(0,20) : ['строительные компании'];
 function persistSearch() {
   const controls = Object.fromEntries(['source','limit','workers','normal-cards','visible','discovery'].map(id => { const node = document.getElementById(id); return [id,node.type === 'checkbox'?node.checked:node.value]; }));
-  remember('lh-search', {...controls,cities,categories,geo:$('input[name=geo]:checked')?.value || 'city'});
+  remember('lh-search', {...controls,cities,categories,geo:$('input[name=geo]:checked')?.value || 'city',mode:$('input[name=search-mode]:checked').value});
 }
 function renderChips() {
   for (const [kind, values] of [['city',cities],['category',categories]]) {
@@ -181,30 +181,32 @@ function fitLabel(item) {
 }
 function favoriteButton(item) {
   const label = item.is_relevant ? 'Вернуть в подбор' : 'Добавить в «К связи»';
-  return `<button class="icon-button heart ${item.is_relevant?'active':''}" data-heart="${esc(item.id)}" title="${label}" aria-label="${label}" aria-pressed="${!!item.is_relevant}">${icon(item.is_relevant ? 'circle-check':'circle-plus')}</button>`;
+  return `<button class="icon-button heart ${item.is_relevant?'active':''}" data-heart="${esc(item.id)}" title="${label}" aria-label="${label}" aria-pressed="${!!item.is_relevant}">${icon('heart')}</button>`;
 }
 function card(item) {
   const [label,state] = websiteState(item), selected = selections[view]?.has(item.id);
   const score = fitScore(item), priority = fitLabel(item);
-  const location = [item.city,item.address].filter(Boolean).join(', ') || item.category || '';
+  const city = item.city || 'Город не указан';
   const step = item.next_action || item.lead_reasons || 'Проверить карточку';
   const summary = item.manual_website_status ? 'Метка задана вручную' : state === 'no-site' ? 'В источнике не указан сайт. Проверьте перед обращением.' : label;
-  const channels = contactButtons(item,true);
-  const quickStep = step.split(/(?<=[.?!])\s+/)[0];
-  return `<div role="row" class="company-card" data-lead="${esc(item.id)}">
-    <div role="cell" class="pick"><input type="checkbox" data-pick="${esc(item.id)}" ${selected?'checked':''} aria-label="Выбрать ${esc(item.name)}"></div>
-    <div role="cell" class="identity">
+  return `<article class="company-card" data-lead="${esc(item.id)}">
+    <header class="card-head">
+      <input type="checkbox" data-pick="${esc(item.id)}" ${selected?'checked':''} aria-label="Выбрать ${esc(item.name)}">
       <button class="card-title" data-open="${esc(item.id)}" aria-haspopup="dialog" aria-expanded="${drawerId === item.id}" aria-controls="company-drawer" title="${esc(item.name)}">${esc(item.name)}</button>
-      <span class="card-city" title="${esc(location)}">${esc(location)}</span>
+      ${favoriteButton(item)}
+    </header>
+    <div class="card-meta">
+      <span class="card-city" title="${esc(item.address || city)}">${esc(city)}</span>
+      <div class="card-status">
+        <span class="badge ${state}" title="${summary}">${label}</span>
+        ${score == null ? '' : `<span class="priority" title="${priority} приоритет · ${esc(step)}" aria-label="${priority} приоритет: ${score} из 100">${score}<small>/100</small></span>`}
+      </div>
     </div>
-    <div role="cell" class="action-col" title="${esc(step)}"><span>${esc(quickStep)}</span></div>
-    <div role="cell" class="priority" title="${priority} приоритет · ${esc(item.lead_reasons)}">
-      <meter min="0" max="100" value="${score ?? 0}" aria-label="Приоритет"></meter><b>${score ?? '—'}</b>
-    </div>
-    <div role="cell" class="card-status"><span class="badge ${state}" title="${summary}">${label}</span></div>
-    <div role="cell" class="channels-col"><div class="contacts">${channels}</div></div>
-    <div role="cell" class="row-actions">${favoriteButton(item)}<button class="icon-button" data-demo-lead="${esc(item.id)}" title="Создать или открыть демо" aria-label="Создать или открыть демо">${icon('panels-top-left')}</button></div>
-  </div>`;
+    <footer class="card-foot">
+      <div class="contacts channels-col">${contactButtons(item,true)}</div>
+      <button class="icon-button" data-demo-lead="${esc(item.id)}" title="Создать или открыть демо" aria-label="Создать или открыть демо">${icon('panels-top-left')}</button>
+    </footer>
+  </article>`;
 }
 let displayedView = null;
 function selectionState() {
@@ -212,7 +214,7 @@ function selectionState() {
   const ready = displayedView === view;
   $('#selection-count').textContent = `Выбрано: ${ready ? selected.size : 0}`;
   $('#delete-selected').disabled = !ready || !selected.size;
-  $('.selection-bar').hidden = !ready || !selected.size;
+  $('#unselect').hidden = $('#delete-selected').hidden = !ready || !selected.size;
   $('#clear-view').disabled = !ready || !total || !!hasQuery() || Object.values(applied).some(Boolean);
   $('#clear-view').title = $('#clear-view').disabled ? 'Сбросьте фильтры перед очисткой вкладки' : 'Удалить все компании этой вкладки';
   $('#select-page').disabled = !ready || !rows.length;
@@ -238,15 +240,15 @@ function createGalaxy() {
       const t = Math.pow(random(), .74);
       const spread = random()+random()-1;
       const a = size < 24 ? i*2.4 + .38 : i%arms * tau/arms + t*4 + spread*(central ? .95 : .6);
-      const radius = central ? 9 + t*125 : 145 + t*288 + spread*27;
+      const radius = central ? 8 + t*129 : 140 + t*305 + spread*27;
       points.push({
         x:Math.cos(a)*radius/480, y:Math.sin(a)*radius/480,
-        radius: (central ? 1.45 : .94) * (size<40?1.35:1) * (.7+random()*.65)
+        radius: (central ? 1.58 : 1.20) * (size<40?1.35:1) * (.57+random()*.91)
       });
     }
     return points;
   }
-  function drawCohort(points,rotation,rx,ry,color) {
+  function drawCohort(points,rotation,rx,ry,color,marked = false) {
     const cos = Math.cos(rotation), sin = Math.sin(rotation);
     const scale = Math.min(devicePixelRatio,2);
     ctx.fillStyle = color;
@@ -254,36 +256,40 @@ function createGalaxy() {
       const x = (point.x*cos - point.y*sin)*rx;
       const y = (point.x*sin + point.y*cos)*ry;
       const r = scale*point.radius;
-      ctx.globalAlpha = .105;
-      ctx.fillRect(x-r*2.1,y-r*2.1,4.2*r,4.2*r);
-      ctx.globalAlpha = .9;
-      ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha = marked ? .97 : .74;
+      ctx.beginPath();
+      if (marked) {
+        const s = r*1.5;
+        ctx.moveTo(x,y-s); ctx.lineTo(x+s,y); ctx.lineTo(x,y+s); ctx.lineTo(x-s,y); ctx.closePath();
+      } else ctx.arc(x,y,r,0,Math.PI*2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
   function draw() {
     if (!ctx || !total) return;
     const w = canvas.width, h = canvas.height;
-    const rx = Math.min(w*.476,h*1.82), ry = Math.min(h*.41,w*.21);
+    const compact = canvas.clientHeight < 660;
+    const rx = Math.min(w*.46,h*(compact ? 1.02 : 1.16)), ry = Math.min(h*(compact ? .23 : .265),w*.25);
     ctx.clearRect(0,0,w,h);
     ctx.save();
-    ctx.translate(w*.5,h*.5);
+    ctx.translate(w*.5,h*(compact ? .295 : .35));
     ctx.rotate(-.108);
     ctx.save();
     ctx.scale(rx,ry);
-    ctx.strokeStyle = 'rgba(158,220,235,.22)';
-    ctx.lineWidth = .004;
+    ctx.strokeStyle = 'rgba(235,235,235,.16)';
+    ctx.lineWidth = .0016;
     for (const r of [.30,.49,.73,.94]) {
       ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke();
     }
     if (selected) {
       const gradient = ctx.createRadialGradient(0,0,0,0,0,.43);
-      gradient.addColorStop(0,'rgba(31,219,175,.36)'); gradient.addColorStop(1,'rgba(21,170,140,0)');
+      gradient.addColorStop(0,'rgba(238,238,238,.09)'); gradient.addColorStop(1,'rgba(238,238,238,0)');
       ctx.fillStyle = gradient; ctx.fillRect(-.43,-.43,.86,.86);
     }
     ctx.restore();
-    drawCohort(outer,angle,rx,ry,'#b7e5f7');
-    drawCohort(core,angle*1.55,rx,ry,'#70ffe2');
+    drawCohort(outer,angle,rx,ry,'rgb(165 165 165)');
+    drawCohort(core,angle*1.55,rx,ry,'rgb(250 250 250)',true);
     ctx.restore();
   }
   function tick(now) {
@@ -313,7 +319,7 @@ function createGalaxy() {
   pause.onclick = () => { paused = !paused; remember('paxom-galaxy-paused',paused); motion(); };
   return (reviewed, chosen) => {
     if (outer && total === reviewed && selected === chosen) return;
-    total = reviewed; selected = chosen;
+    total = Math.max(0, Math.round(reviewed)); selected = Math.min(total,Math.max(0,Math.round(chosen)));
     $('#galaxy-empty').hidden = !!total;
     caption.hidden = !total;
     if (!total) {
@@ -322,7 +328,7 @@ function createGalaxy() {
     }
     const dots = Math.min(total,maxDots);
     const picked = selected ? Math.max(1,Math.min(dots - (total > selected ? 1 : 0), Math.round(dots*selected/total))) : 0;
-    caption.innerHTML = `<span>К связи ${count(selected)}</span><span>Остальные ${count(total-selected)}</span>${total > maxDots ? '<small>в масштабе</small>':''}`;
+    caption.innerHTML = `<span>Подходят ${count(selected)}</span><span>Остальные ${count(total-selected)}</span>${total > maxDots ? '<small>в масштабе</small>':''}`;
     if (ctx) {
       outer = layer(dots-picked,false); core = layer(picked,true);
       draw(); motion();
@@ -334,18 +340,13 @@ let statsRequest = 0;
 async function loadStats() {
   const request = ++statsRequest, data = await api('/api/stats');
   if (request !== statsRequest) return;
-  const selected = Number(data.relevant_count || 0);
-  const reviewed = Math.max(Number(data.unique_reviewed || 0),Number(data.total || 0),selected);
-  const ratio = reviewed ? (100*selected/reviewed).toLocaleString('ru-RU',{maximumFractionDigits:1}) + '%' : '—';
-  $('#stats').innerHTML = [
-    ['Просмотрено',count(reviewed),'Все уникальные карточки, включая отсеянные'],
-    ['К связи',count(selected),'Компании, которые вы отобрали вручную'],
-    ['Отобрано',ratio,'Доля отобранных среди всех просмотренных']
-  ].map(([name,value,hint])=>`<span class="stat" title="${hint}">${name}<b>${value}</b></span>`).join('');
-  galaxy(reviewed, selected);
+  const potential = Math.max(0,Number(data.potential_count || 0));
+  $('#nav-potential').textContent = count(potential);
+  $('#nav-potential').hidden = false;
 }
 async function loadLeads() {
   if (view === 'demos') return loadDemos();
+  if (view === 'home') return loadStats();
   const sequence = ++loadId; $('#page-error').hidden = true; $('#lead-grid').setAttribute('aria-busy','true');
   if (!$('#lead-grid').children.length) $('#lead-grid').innerHTML = '<p class="empty" role="status">Загрузка компаний…</p>';
   try {
@@ -357,7 +358,7 @@ async function loadLeads() {
     grid.classList.toggle('entering',grid.dataset.edition !== edition);
     grid.dataset.edition = edition;
     displayedView = view;
-    rows = data.leads; grid.innerHTML = rows.map(card).join('') || '<div class="empty"><b>Компаний по этим условиям нет</b><span>Сбросьте фильтры или начните новый подбор.</span></div>';
+    rows = data.leads; grid.innerHTML = rows.map(card).join('') || `<div class="empty"><b>Компаний по этим условиям нет</b><span>${view === 'potential' ? 'Здесь появятся результаты смарт-подбора.' : 'Сбросьте фильтры или начните новый подбор.'}</span></div>`;
     if (drawerId != null && !drawerTrigger()) closeDrawer();
     if (focusedLead) grid.querySelector(`[data-open="${CSS.escape(focusedLead)}"]`)?.focus({preventScroll:true});
     $('#view-count').textContent = count(total); $('#page-label').textContent = `${page} / ${Math.max(1,Math.ceil(total/pageSize))} · ${total} компаний`;
@@ -368,7 +369,8 @@ async function loadLeads() {
 function setView(next) {
   const changed = next !== view;
   view = next; page = 1; loadId++;
-  $('#page-heading').textContent = {candidates:'Подбор компаний',relevant:'К связи',demos:'Демо-сайты'}[view];
+  $('#home').hidden = view !== 'home';
+  if (changed && drawerId != null) closeDrawer(false);
   if (changed) window.scrollTo(0,0);
   if (changed) {
     displayedView = null; rows = []; total = 0;
@@ -382,8 +384,8 @@ function setView(next) {
     n.classList.toggle('active',active);
     if (active) n.setAttribute('aria-current','page'); else n.removeAttribute('aria-current');
   });
-  $('#leads-section').hidden = view === 'demos'; $('#demos-section').hidden = view !== 'demos';
-  $('#view-title').firstChild.textContent = view === 'relevant' ? 'Отобранные ' : 'Компании ';
+  $('#leads-section').hidden = ['home','demos'].includes(view); $('#demos-section').hidden = view !== 'demos';
+  $('#view-title').firstChild.textContent = ({potential:'Потенциальные ',relevant:'К связи ',candidates:'Компании '})[view] || '';
   loadLeads();
 }
 async function favorite(id, button) {
@@ -395,7 +397,7 @@ async function favorite(id, button) {
     if (result.csv_updated === false) toast('Изменения сохранены в базе. Не удалось обновить файл CSV.',true);
     else toast(item.is_relevant ? 'Компания возвращена в подбор' : 'Компания добавлена в «К связи»');
     selections[origin].delete(id); remember(`lh-picks-${origin}`,[...selections[origin]]);
-    await (view === 'demos' ? loadStats() : loadLeads());
+    await (['demos','home'].includes(view) ? loadStats() : loadLeads());
   } catch (e) { toast(e.message,true); } finally { button.disabled = false; }
 }
 $('#unselect').onclick = () => {
@@ -411,17 +413,17 @@ $('#delete-selected').onclick = async () => {
 };
 $('#clear-view').onclick = async () => {
   const origin = view;
-  if (displayedView !== origin || !confirm(`Удалить ВСЕ компании, в том числе на других страницах, из вкладки «${origin === 'relevant'?'К связи':'Подбор'}»? Другую вкладку это не очищает.`)) return;
+  if (displayedView !== origin || !confirm(`Удалить ВСЕ компании, в том числе на других страницах, из вкладки «${({relevant:'К связи',potential:'Потенциальные',candidates:'Компании'})[origin]}»? Другую вкладку это не очищает.`)) return;
   await removeLeads('/api/leads/clear', {}, origin);
 };
 async function removeLeads(path, payload, origin) {
   try {
-    const result = await api(path,{...payload,relevant:origin === 'relevant'});
+    const result = await api(path,{...payload,view:origin,relevant:origin === 'relevant'});
     if (result.csv_updated === false) toast('Изменения сохранены в базе. Не удалось обновить файл CSV.',true);
     if (payload.ids) payload.ids.forEach(id => selections[origin].delete(id)); else selections[origin].clear();
     remember(`lh-picks-${origin}`,[...selections[origin]]);
     if (view === origin) closeDrawer();
-    await (view === 'demos' ? loadStats() : loadLeads());
+    await (['demos','home'].includes(view) ? loadStats() : loadLeads());
   } catch (e) { toast(e.message,true); }
 }
 $('#previous-page').onclick = () => { if (page > 1) { page--; loadLeads(); } }; $('#next-page').onclick = () => { if (page*pageSize < total) { page++; loadLeads(); } };
@@ -480,13 +482,15 @@ async function openCompany(id, trigger = $(`[data-open="${id}"]`)) {
   const item = rows.find(x => x.id === id); if (!item || !trigger) return;
   closeDrawer(false); drawerId = id; const version = ++drawerVersion, [label,state] = websiteState(item);
   const priority = fitLabel(item);
+  const provenance = item.smart_category ? `<p class="muted">Смарт-подбор · ${esc(item.smart_category)}${item.smart_reason ? ' · '+esc(item.smart_reason) : ''}</p>` : '';
   const breakdown = (item.score_breakdown || []).map(({label,points}) =>
     `<li><span>${esc(label)}</span><strong>${points > 0 ? '+' : ''}${esc(points)}</strong></li>`
   ).join('');
   const catalogRating = item.rating == null ? '' : `<span class="badge">${icon('star')} ${esc(item.rating)} · отзывов: ${esc(item.reviews_count ?? '—')}</span>`;
   $('#company-details').innerHTML = `<h2>${esc(item.name)}</h2><p class="muted">${esc([item.city,item.category].filter(Boolean).join(' · '))}</p>
     <div class="detail-stats"><span id="detail-site-label" class="badge ${state}">${state === 'no-site' && !item.manual_website_status ? 'Сайт не указан' : label}${item.manual_website_status ? ' · вручную' : ''}</span><span class="badge" title="Приоритет: ${priority}">${priority} приоритет · ${fitScore(item) ?? '—'}/100</span>${catalogRating}</div>
-    <section class="advice"><h3>Следующий шаг</h3><p>${esc(item.next_action || 'Проверьте сведения в карточке компании.')}</p>
+    ${provenance}
+    <section class="advice"><h3>Следующий шаг</h3><p>${esc(item.smart_next_action || item.next_action || 'Проверьте сведения в карточке компании.')}</p>
       ${breakdown ? `<details><summary>Из чего сложилась оценка</summary><ul>${breakdown}</ul></details>` : ''}
     </section>
     <div class="contacts">${contactButtons(item)}</div>
@@ -546,7 +550,7 @@ async function openCompany(id, trigger = $(`[data-open="${id}"]`)) {
   $('#company-map').before(showMap);
   showMap.onclick = async () => {
     showMap.disabled = true;
-    try { await ensureLeaflet(); if (drawerVersion !== version) return; $('#company-map').hidden = false; companyMap = L.map('company-map').setView([lat,lon],15); tileLayer().addTo(companyMap); L.circleMarker([lat,lon],{radius:7,color:'#006c68'}).addTo(companyMap); showMap.hidden = true; } catch {
+    try { await ensureLeaflet(); if (drawerVersion !== version) return; $('#company-map').hidden = false; companyMap = L.map('company-map').setView([lat,lon],15); tileLayer().addTo(companyMap); L.circleMarker([lat,lon],{radius:7,color:'#555555'}).addTo(companyMap); showMap.hidden = true; } catch {
       if (drawerVersion === version) { $('#company-map').hidden = true; showMap.disabled = false; toast('Карта недоступна. Попробуйте ещё раз.',true); }
     }
   };
@@ -621,7 +625,7 @@ function loadAsset(tag,url) {
       node.remove(); clearTimeout(timer); mapAssets.delete(url);
       reject(Error('Карта недоступна'));
     };
-    const timer = setTimeout(fail,12000);
+    const timer = setTimeout(fail,6000);
     node.crossOrigin = 'anonymous';
     node.referrerPolicy = 'no-referrer';
     node.integrity = 'sha384-' + assetHashes[url.split('/').at(-1)];
@@ -633,111 +637,191 @@ function loadAsset(tag,url) {
   mapAssets.set(url,promise); return promise;
 }
 function ensureLeaflet() {
-  return Promise.all([loadAsset('link','https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'),loadAsset('script','https://unpkg.com/leaflet@1.9.4/dist/leaflet.js')]);
+  return Promise.all([loadAsset('link','/static/vendor/leaflet/leaflet.css'),loadAsset('script','/static/vendor/leaflet/leaflet.js')]);
 }
-function tileLayer() { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}); }
+function tileLayer() { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a>'}); }
 async function initSearchMap() {
   if (searchMap) { requestAnimationFrame(() => searchMap.invalidateSize()); return; }
   $('#area-status').textContent = 'Загрузка карты…';
   try {
-    await ensureLeaflet(); await Promise.all([loadAsset('link','https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css'),loadAsset('script','https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js')]);
+    await ensureLeaflet(); await Promise.all([loadAsset('link','/static/vendor/leaflet/leaflet.draw.css'),loadAsset('script','/static/vendor/leaflet/leaflet.draw.js')]);
     L.drawLocal.draw.toolbar.buttons.polygon = 'Нарисовать область'; L.drawLocal.draw.toolbar.buttons.rectangle = 'Нарисовать прямоугольник';
     const centers = {'москва':[55.75,37.62], 'краснодар':[45.0355,38.9753], 'санкт-петербург':[59.94,30.32]};
     const center = centers[cities[0]?.toLowerCase()];
-    searchMap = L.map('search-map').setView(center || [58,62],center ? 10 : 3); tileLayer().addTo(searchMap); areaLayer = L.featureGroup().addTo(searchMap);
-    searchMap.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,shapeOptions:{color:'#006c68'}},rectangle:{shapeOptions:{color:'#006c68'}},polyline:false,circle:false,circlemarker:false,marker:false},edit:{featureGroup:areaLayer}}));
+    searchMap = L.map('search-map').setView(center || [58,62],center ? 10 : 3);
+    const tiles = tileLayer(), warning = $('#tile-warning');
+    let tileFailures = 0, loaded = 0;
+    tiles.on('tileerror', () => { tileFailures++; warning.hidden = loaded > 0 || tileFailures < 2; });
+    tiles.on('tileload', () => { loaded++; warning.hidden = true; });
+    tiles.addTo(searchMap);
+    areaLayer = L.featureGroup().addTo(searchMap);
+    searchMap.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,shapeOptions:{color:'#757575'}},rectangle:{shapeOptions:{color:'#006c68'}},polyline:false,circle:false,circlemarker:false,marker:false},edit:{featureGroup:areaLayer}}));
     const sync = () => { const first = areaLayer.getLayers()[0]; searchArea = first ? first.toGeoJSON().geometry : null; remember('lh-area',searchArea); $('#area-status').textContent = searchArea ? 'Область выбрана' : 'Область не выбрана'; };
     searchMap.on(L.Draw.Event.CREATED,event => { areaLayer.clearLayers(); areaLayer.addLayer(event.layer); sync(); }); searchMap.on('draw:edited draw:deleted',sync);
     if (searchArea?.type === 'Polygon') { const layer = L.geoJSON(searchArea); layer.eachLayer(x => areaLayer.addLayer(x)); searchMap.fitBounds(areaLayer.getBounds()); } sync();
   } catch (error) { $('#area-status').textContent = error.message + '. Поиск по городам доступен.'; }
 }
-$$('input[name=geo]').forEach(node => node.onchange = () => { const area = node.value === 'area' && node.checked; $('#city-controls').hidden = area; $('#area-controls').hidden = !area; if (area && searchSide.classList.contains('open')) initSearchMap(); });
+$$('input[name=geo]').forEach(node => node.onchange = () => { const area = node.value === 'area' && node.checked; $('#city-controls').hidden = area; $('#area-controls').hidden = !area; if (area && searchMap) requestAnimationFrame(() => searchMap.invalidateSize()); });
 $('#discovery').onchange = () => { const enabled = $('#discovery').checked; $('#category-controls').hidden = enabled; $('#category-input').disabled = enabled; };
-const searchToggle = $('#toggle-search'), searchSide = $('#search-side'), closeSearch = $('#close-search');
-const compactSearch = matchMedia('all');
-function setSearchPanel(open) {
-  const wasOpen = searchSide.classList.contains('open');
-  const modal = open && compactSearch.matches;
-  searchSide.classList.toggle('open',open);
-  searchSide.inert = compactSearch.matches && !open;
-  $('.rail').inert = $('.workspace').inert = modal;
-  searchToggle.setAttribute('aria-expanded',String(open));
-  if (modal) {
-    searchSide.setAttribute('role','dialog');
-    searchSide.setAttribute('aria-modal','true');
-    closeSearch.focus({preventScroll:true});
-    if ($('input[name=geo]:checked').value === 'area') initSearchMap();
-  } else {
-    searchSide.removeAttribute('role'); searchSide.removeAttribute('aria-modal');
-    if (wasOpen && compactSearch.matches) searchToggle.focus({preventScroll:true});
+const searchSide = $('#search-side');
+$('#open-map').onclick = async () => {
+  $('#map-wrap').hidden = false;
+  $('#open-map').disabled = true;
+  try { await initSearchMap(); }
+  finally {
+    $('#open-map').hidden = !!searchMap;
+    $('#open-map').disabled = false;
+    if (!searchMap) $('#map-wrap').hidden = true;
   }
-}
-searchSide.inert = compactSearch.matches;
-compactSearch.addEventListener('change',() => setSearchPanel(false));
-searchToggle.onclick = () => setSearchPanel(!searchSide.classList.contains('open'));
-document.addEventListener('pointerdown', event => {
-  if (!document.querySelector('dialog[open]') && searchSide.classList.contains('open') && !searchSide.contains(event.target)) setSearchPanel(false);
-});
-closeSearch.onclick = () => setSearchPanel(false);
-document.addEventListener('keydown',event => {
-  if (!compactSearch.matches || !searchSide.classList.contains('open') || document.querySelector('dialog[open]')) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    setSearchPanel(false);
-  } else if (event.key === 'Tab') {
-    const controls = [...searchSide.querySelectorAll('a[href],button:enabled,input:enabled,select:enabled,textarea:enabled,summary,[tabindex]')]
-      .filter(node => node.tabIndex >= 0 && node.getClientRects().length &&
-        (!node.closest('details:not([open])') || node.matches('summary')));
-    const first = controls[0], last = controls.at(-1);
-    const focus = document.activeElement;
-    if (first && (!searchSide.contains(focus) || (event.shiftKey ? focus === first : focus === last))) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  }
-});
-let activeJob = '', submittingSearch = false, jobTimer;
-function jobControls() {
-  $('#start-search').disabled = !!activeJob || submittingSearch;
-  $('#stop-search').disabled = $('#quick-stop').hidden = !activeJob;
-  $('#quick-stop').disabled = false;
-  $('#toggle-search').lastChild.textContent = activeJob ? 'Параметры' : 'Новый подбор';
-}
+};
+$$('input[name=search-mode]').forEach(n=>n.onchange = () => { syncMode(); persistSearch(); });
 function metricHTML(metrics) {
   return Object.entries(metrics || {}).map(([source,x]) => `<div class="metric-source"><strong>${source === '2gis'?'2ГИС':'Яндекс'}</strong><dl>${[['Карточек',x.cards_found],['Уникальных',x.unique_organizations],['Обработано',x.cards_processed],['Дублей',x.duplicates_skipped],['Блокировки выдачи',x.blocked_listing],['Блокировки карточек',x.blocked_card],['Из очереди',x.resume_attempted],['HTTP 429',x.http_429],['HTTP 403',x.http_403],['Ошибок',x.errors],['Тайм-аутов',x.timeouts],['Средняя карточка, с',x.avg_card_seconds],['Лидов/мин',x.leads_per_minute],['Выдача, с',x.listing_seconds],['Карточки, с',x.card_seconds]].map(([label,value]) => `<dt>${label}</dt><dd>${esc(Number(value || 0).toLocaleString('ru-RU',{maximumFractionDigits:2}))}</dd>`).join('')}</dl></div>`).join('');
+}
+
+let activeJob = '', submittingSearch = false, stopping = false, jobTimer, lastJobMode = 'smart';
+const startLabel = () => isSmart() ? 'Подобрать категории' : 'Начать подбор';
+function isSmart() { return $('input[name=search-mode]:checked').value === 'smart'; }
+function syncMode() {
+  const smart = isSmart();
+  $('#manual-controls').hidden = smart;
+  $('#mode-note').textContent = smart ? 'Предложим категории для поиска. Вы решаете, какие проверить.' : 'Выберите категории самостоятельно или ищите по разным услугам.';
+  jobControls();
+}
+function jobControls() {
+  $('#start-search').disabled = !!activeJob || submittingSearch;
+  $('#start-search').innerHTML = esc(startLabel()) + icon('arrow-right');
+  $('#smart-start').disabled = !!activeJob || submittingSearch || !$$('#smart-rows input:checked').length;
+  $('#stop-search').hidden = !activeJob;
+  $('#stop-search').disabled = stopping;
+  $('#toggle-search').hidden = !!activeJob;
+  $('#home').classList.toggle('running',!!activeJob);
+  icons();
+}
+function showJob() {
+  searchSide.hidden = true;
+  $('#job-panel').hidden = false;
+  $('.galaxy-legend').hidden = false;
+  $('#job-results').onclick = () => setView(lastJobMode === 'smart' ? 'potential' : 'candidates');
+}
+$('#toggle-search').onclick = () => {
+  const opener = $('#toggle-search');
+  searchSide.hidden = false; $('#job-panel').hidden = true; $('.galaxy-legend').hidden = true;
+  galaxy(0,0);
+  if (document.activeElement === opener) $('#search-title').focus();
+};
+function flightMode(job) {
+  lastJobMode = job.mode === 'smart' ? 'smart' : 'manual';
+  showJob();
+  $('#job-title').textContent = [job.current_city,job.current_category].filter(Boolean).join(' · ') || (lastJobMode === 'smart' ? 'Смарт-подбор' : 'Подбор компаний');
+  const status = job.status === 'blocked' ? 'Карты ограничили доступ. Проверьте источник. ' + (job.message || '') : (job.message || 'Выполняется поиск');
+  if ($('#job-status').textContent !== status) $('#job-status').textContent = status;
+  const elapsed = job.started_at ? Math.max(0,Math.floor((Date.now()-new Date(job.started_at).getTime())/1000)) : 0;
+  $('#job-time').textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`;
+  const reviewed = Number(job.run_reviewed || 0), eligible = Number(job.run_eligible || 0);
+  $('#job-progress').innerHTML = [['Проверено',count(reviewed)],['Подходят',count(eligible)],['Сохранено',`${count(job.inserted)}/${job.target || '—'}`]].map(([k,v]) => `<span class="stat">${k}<b>${esc(v)}</b></span>`).join('');
+  $('#metrics').innerHTML = metricHTML(job.metrics);
+  $('#job-panel').dataset.state = job.status;
+  galaxy(reviewed,eligible);
 }
 async function monitorJob(id) {
   clearTimeout(jobTimer); if (id !== activeJob) return;
   try {
-    const job = await api('/api/jobs/' + id); if (id !== activeJob) return;
-    $('#job-panel').hidden = false; $('#job-title').textContent = [job.current_city,job.current_category].filter(Boolean).join(' · ') || 'Подбор'; $('#job-status').textContent = job.message || job.status;
-    const elapsed = job.started_at ? Math.max(0,Math.floor((Date.now()-new Date(job.started_at).getTime())/1000)) : 0; $('#job-time').textContent = `${Math.floor(elapsed/60)}:${String(elapsed%60).padStart(2,'0')}`;
-    $('#job-progress').innerHTML = [['Новых',`${job.inserted || 0}/${job.target || '—'}`],['Найдено',job.discovered || 0],['Открыто',job.opened || 0],['Дубли',job.duplicates || 0],['Отсеяно',job.skipped || 0]].map(([k,v]) => `<span class="stat">${k} <b>${esc(v)}</b></span>`).join(''); $('#metrics').innerHTML = metricHTML(job.metrics);
+    const job = await api('/api/jobs/' + encodeURIComponent(id)); if (id !== activeJob) return;
+    flightMode(job);
     const terminal = ['done','blocked','cancelled','error'].includes(job.status);
-    $('#job-panel').dataset.state = job.status;
-    if (job.status === 'blocked') $('#job-status').textContent = 'Карты ограничили доступ. Проверьте доступ к источнику в браузере. ' + (job.message || '');
-    if (monitorJob.lastInserted !== job.inserted || terminal) { monitorJob.lastInserted = job.inserted; await loadLeads(); }
-    if (terminal) { activeJob = ''; jobControls(); return; }
-  } catch (error) { $('#job-status').textContent = error.message + ' · повторяю проверку'; }
+    if (terminal) { activeJob = ''; stopping = false; jobControls(); }
+    if (monitorJob.lastInserted !== job.inserted || terminal) {
+      monitorJob.lastInserted = job.inserted;
+      if (view === 'home' || view === 'demos') await loadStats();
+      else if (page === 1 && !$('#lead-grid').contains(document.activeElement) && drawerId == null) await loadLeads();
+      else await loadStats();
+    }
+    if (terminal) return;
+  } catch (error) {
+    $('#job-status').textContent = error.message + ' · повторяю проверку';
+  }
   if (id === activeJob) jobTimer = setTimeout(() => monitorJob(id),1500);
 }
+function captureSearch() {
+  const smart = isSmart();
+  if ($('#city-input').value.trim()) addChip('city');
+  if (!smart && $('#category-input').value.trim() && !$('#discovery').checked) addChip('category');
+  const area = $('input[name=geo]:checked').value === 'area', discovery = !smart && $('#discovery').checked;
+  if (area && !searchArea) throw Error('Нарисуйте область на карте');
+  if (!area && !cities.length) throw Error('Добавьте населённый пункт');
+  if (!smart && !discovery && !categories.length) throw Error('Добавьте категорию или включите разные категории услуг');
+  return {smart,source:$('#source').value,cities:area?[]:[...cities],categories:smart||discovery?[]:[...categories],
+    city:area?'':cities[0],niche:smart||discovery?'':categories[0],discovery,geo_mode:area?'area':'city',
+    search_area:area?structuredClone(searchArea):null,limit:Number($('#limit').value),
+    workers:Number($('#workers').value),normal_cards_only:$('#normal-cards').checked,visible:$('#visible').checked,search_filters:filters(true)};
+}
+async function launchSearch(payload) {
+  const result = await api('/api/search',payload);
+  activeJob = result.job_id;
+  if (!activeJob) throw Error('Не получен номер запуска.');
+  $('#smart-dialog').close();
+  lastJobMode = payload.smart ? 'smart' : 'manual';
+  // Keep the browser in the search tab even when results arrive.
+  monitorJob.lastInserted = -1; jobControls(); showJob();
+  $('#job-panel').removeAttribute('data-state');
+  $('#job-title').textContent = lastJobMode === 'smart' ? 'Смарт-подбор' : 'Подбор компаний';
+  $('#job-status').textContent = 'Запускаю поиск…'; $('#job-progress').replaceChildren(); $('#job-time').textContent = '';
+  $('#metrics').replaceChildren(); galaxy(0,0);
+  $('#job-title').focus({preventScroll:true}); window.scrollTo(0,0);
+  monitorJob(activeJob);
+}
+const smartModal = $('#smart-dialog');
+let approvedPayload = null;
+async function smartPlan(payload) {
+  const data = await api('/api/smart-plan',payload);
+  if (!Array.isArray(data.plan) || !data.plan.length) throw Error('Нет предложений для этой зоны. Попробуйте вручную.');
+  approvedPayload = payload;
+  $('#smart-scope').textContent = (payload.geo_mode === 'area' ? 'Область на карте' : payload.cities.join(' · ')) + ' · ' + (payload.source === '2gis'?'2ГИС':'Яндекс Карты');
+  $('#smart-evidence').textContent = data.evidence_label || 'Категории предложены по правилам, без оценки спроса.';
+  $('#smart-rows').innerHTML = data.plan.map((row,index) => `
+    <label class="plan-card">
+      <input type="checkbox" checked value="${esc(row.query)}" aria-label="${esc(row.query)}">
+      <span><b>${index+1}. ${esc(row.query)}</b>
+      <span class="plan-reasons">${(row.reasons || []).map(reason=>`<small>${esc(reason)}</small>`).join('')}</span></span>
+      <span class="plan-score" title="Оценка применимости категории по правилам">${esc(row.score)}<small>/100</small></span>
+    </label>`).join('');
+  $('#smart-error').hidden = true;
+  smartModal.showModal();
+}
+$('#smart-rows').onchange = jobControls;
+$('#smart-close').onclick = () => smartModal.close();
+$('#smart-start').onclick = async () => {
+  if (!approvedPayload || activeJob || submittingSearch) return;
+  const entries = $$('#smart-rows input:checked').map(node=>node.value);
+  if (!entries.length) return;
+  submittingSearch = true; jobControls(); $('#smart-error').hidden = true;
+  try { await launchSearch({...approvedPayload,smart_categories:entries}); }
+  catch (error) { $('#smart-error').textContent = error.message; $('#smart-error').hidden = false; }
+  finally { submittingSearch = false; jobControls(); }
+};
 $('#search-form').onsubmit = async event => {
   event.preventDefault(); if (activeJob || submittingSearch) return;
-  if ($('#city-input').value.trim()) addChip('city'); if ($('#category-input').value.trim() && !$('#discovery').checked) addChip('category');
-  const area = $('input[name=geo]:checked').value === 'area', discovery = $('#discovery').checked;
-  if (area && !searchArea) return toast('Нарисуйте область на карте',true);
-  if (!area && !cities.length) return toast('Добавьте населённый пункт',true);
-  if (!discovery && !categories.length) return toast('Добавьте категорию или выберите разные категории услуг',true);
-  const chosen = filters(true);
   submittingSearch = true; jobControls();
-  try { const result = await api('/api/search',{source:$('#source').value,cities:area?[]:cities,categories:discovery?[]:categories,city:area?'':cities[0],niche:discovery?'':categories[0],discovery,geo_mode:area?'area':'city',search_area:area?searchArea:null,limit:Number($('#limit').value),workers:Number($('#workers').value),normal_cards_only:$('#normal-cards').checked,visible:$('#visible').checked,search_filters:chosen}); activeJob = result.job_id; monitorJob.lastInserted = -1; setSearchPanel(false);
-    queryFields.forEach(node=>setField(node,null)); saveFilters(); setView('candidates'); window.scrollTo(0,0); monitorJob(activeJob); }
-  catch (error) { toast(error.message,true); } finally { submittingSearch = false; jobControls(); }
+  try {
+    const payload = captureSearch();
+    await (payload.smart ? smartPlan(payload) : launchSearch(payload));
+  } catch (error) { toast(error.message,true); }
+  finally { submittingSearch = false; jobControls(); }
 };
-$('#stop-search').onclick = async () => { if (!activeJob) return; $('#stop-search').disabled = true; try { await api(`/api/jobs/${activeJob}/cancel`,{}); $('#job-status').textContent = 'Остановка запрошена'; } catch (e) { toast(e.message,true); jobControls(); } };
-$('#quick-stop').onclick = () => { $('#quick-stop').disabled = true; $('#stop-search').click(); };
-async function restoreJob() { try { const result = await api('/api/jobs/active'); if (result.job_id) { activeJob = result.job_id; jobControls(); monitorJob(activeJob); } else { const data = await api('/api/search_stats'); const latest = {}; for (const run of data.runs || []) if (!latest[run.source]) latest[run.source] = run.stats; if (Object.keys(latest).length) { $('#job-panel').hidden = false; $('#job-status').textContent = 'Последние запуски'; $('#metrics').innerHTML = metricHTML(latest); } } } catch (error) { toast(error.message,true); } }
-
+$('#stop-search').onclick = async () => {
+  if (!activeJob || stopping) return;
+  stopping = true; jobControls();
+  try { await api(`/api/jobs/${encodeURIComponent(activeJob)}/cancel`,{});
+    if (activeJob) $('#job-status').textContent = 'Остановка запрошена';
+  } catch(error) { stopping = false; jobControls(); toast(error.message,true); }
+};
+async function restoreJob() {
+  try {
+    const result = await api('/api/jobs/active');
+    if (result.job_id) { activeJob = result.job_id; jobControls(); showJob(); monitorJob(activeJob); }
+  } catch(error) { toast(error.message,true); }
+}
 function styleName(style) { return {beauty:'Бьюти и локальные услуги',construction:'Ремонт и строительство',business:'Малый бизнес'}[style] || style; }
 let demo = null, demoBusy = false, publicationTimer;
 const contactNames = {phone:'Телефон',email:'Email',website:'Сайт',telegram:'Telegram',whatsapp:'WhatsApp',viber:'Viber',max:'Max',vk:'VK'};
@@ -843,6 +927,8 @@ $('#publishing-form').onsubmit = async event => { event.preventDefault(); const 
 document.addEventListener('keydown',event => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) closeDrawer(); });
 async function init() {
   for (const id of ['source','limit','workers','normal-cards','visible','discovery']) { const node = document.getElementById(id); if (settings[id] != null) { if (node.type === 'checkbox') node.checked = !!settings[id]; else node.value = settings[id]; } node.addEventListener('change',persistSearch); }
+  if (settings.mode === 'manual') $('input[name=search-mode][value=manual]').checked = true;
+  syncMode();
   if (settings.geo === 'area') $('input[name=geo][value=area]').checked = true;
   $$('input[name=geo]').forEach(n => n.addEventListener('change',persistSearch));
   $('#discovery').dispatchEvent(new Event('change')); $('input[name=geo]:checked').dispatchEvent(new Event('change'));
@@ -852,9 +938,13 @@ async function init() {
       cities = [data.default_city || data.cities?.[0]].filter(Boolean);
     }
     $('#city-presets').innerHTML = (data.cities || []).map(x => `<option value="${esc(x)}"></option>`).join(''); $('#category-presets').innerHTML = (data.categories || []).map(x => `<option value="${esc(x)}"></option>`).join(''); $('#saved-city').innerHTML = '<option value="">Все города</option>' + (data.lead_cities || []).map(x => `<option>${esc(x)}</option>`).join(''); if ((data.lead_cities || []).includes(savedFilters['saved-city'])) $('#saved-city').value = savedFilters['saved-city']; } catch (error) { toast(error.message,true); }
-  renderChips(); saveFilters(); await loadLeads(); restoreJob();
+  renderChips(); saveFilters(); $('#home').hidden = false;
+  try { await loadStats(); document.body.dataset.ready = 'true'; }
+  catch(error) { toast(error.message,true); }
+  restoreJob();
 }
 
 init();
+
 
 
